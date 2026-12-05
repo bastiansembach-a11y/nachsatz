@@ -22,8 +22,9 @@ struct MainView: View {
             }
             .ignoresSafeArea()
         }
-        .frame(minWidth: 800, minHeight: 560)
+        .frame(minWidth: 880, minHeight: 600)
         .tint(Theme.accent)
+        .environment(\.colorScheme, .light)
     }
 }
 
@@ -34,15 +35,16 @@ private struct PageScroll: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Theme.gap) {
                 Text(page.title)
                     .font(.system(size: 30, weight: .medium, design: .serif))
                     .foregroundStyle(Theme.ink)
                     .entrance(0)
+                    .padding(.bottom, 4)
                 content
             }
             .padding(.horizontal, 24).padding(.top, 34).padding(.bottom, 28)
-            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: 780, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollContentBackground(.hidden)
@@ -79,7 +81,7 @@ private struct Sidebar: View {
                 ForEach(Page.allCases) { p in row(p) }
             }
             .background(alignment: .top) {
-                Capsule().fill(Theme.accent.opacity(0.15))
+                Capsule().fill(LinearGradient(colors: Theme.lilac, startPoint: .leading, endPoint: .trailing))
                     .frame(height: rowHeight)
                     .offset(y: CGFloat(Page.allCases.firstIndex(of: page) ?? 0) * (rowHeight + 4))
                     .animation(Theme.spring, value: page)
@@ -88,7 +90,7 @@ private struct Sidebar: View {
             status
         }
         .padding(8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .tile(radius: 24)
     }
 
     private func row(_ p: Page) -> some View {

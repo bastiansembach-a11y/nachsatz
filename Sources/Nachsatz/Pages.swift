@@ -14,33 +14,55 @@ struct HomePage: View {
         if !model.trusted { PermissionCard().transition(.scale(scale: 0.96).combined(with: .opacity)) }
         if model.rival { Banner(text: "Cotypist läuft auch. Bitte eines von beiden beenden, sonst streiten sie um Tab.") }
         if case .problem(let p) = model.model { Banner(text: p) }
-        Hero(model: model).entrance(1)
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                Tile(value: stats.words, label: "Wörter heute", icon: "arrow.right.to.line", index: 2)
-                Tile(value: stats.chars, label: "Anschläge gespart", icon: "keyboard", index: 3)
-                Tile(value: stats.fixes, label: "Fehler korrigiert", icon: "checkmark.seal", index: 4)
-                Tile(value: stats.firstMs, label: "bis zum ersten Wort", icon: "bolt", suffix: " ms", index: 5)
+        BentoRow {
+            Hero(model: model).entrance(1)
+            VStack(spacing: Theme.gap) {
+                Tile(value: stats.words, label: "Wörter heute", icon: "arrow.right.to.line", tint: Theme.peach, big: true, index: 2)
+                Tile(value: stats.firstMs, label: "bis zum ersten Wort", icon: "bolt", suffix: " ms", index: 3)
+            }
+            .frame(width: 210)
+        }
+        BentoRow {
+            Card("Gedächtnis", icon: "brain.head.profile", tint: Theme.sage, index: 4) {
+                PaperStack(texts: model.notes.map(\.text), empty: prefs.memoryOn ? "Noch nichts gemerkt" : "Gedächtnis ist aus")
+                if let p = model.memoryProblem { StateTag(text: p, color: Theme.ember) }
+                Text(memoryNote).font(.system(size: 11)).foregroundStyle(Theme.muted)
+            }
+            .frame(width: 270)
+            .contentShape(.rect(cornerRadius: Theme.radius))
+            .onTapGesture { withAnimation(Theme.spring) { model.page = .memory } }
+            .accessibilityAddTraits(.isButton)
+            .help("Gedächtnis öffnen")
+            Card("Ausprobieren", icon: "pencil.line", index: 5) {
+                TextEditor(text: $model.scratch)
+                    .font(.system(size: 15, design: .serif))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 110)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.canvas))
+                Text("Schreib hier einen Satz. Tab übernimmt das nächste Wort, Esc blendet aus.").font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
         }
-        Card("Läuft im Hintergrund", icon: "cpu", index: 6) {
-            Row("Sprachmodell", note: modelNote) { StateTag(text: modelText, color: modelColor) }
-            Hairline()
-            Row("Gedächtnis", note: prefs.memoryOn ? "Verschlüsselt auf diesem Mac, \(prefs.memoryDays) \(prefs.memoryDays == 1 ? "Tag" : "Tage")" : "Merkt sich nichts Neues") {
-                StateTag(text: model.memoryProblem ?? (prefs.memoryOn ? "An" : "Aus"), color: model.memoryProblem != nil ? Theme.ember : (prefs.memoryOn ? Theme.good : Theme.ghost))
+        BentoRow {
+            Tile(value: stats.chars, label: "Anschläge gespart", icon: "keyboard", index: 6)
+            Tile(value: stats.fixes, label: "Fehler korrigiert", icon: "checkmark.seal", index: 7)
+            Card("Sprachmodell", icon: "cpu", tint: Theme.sky, index: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(prefs.model == "gemma" ? "Gemma 4 E2B" : "Apple").font(.system(size: 17, weight: .medium, design: .serif)).foregroundStyle(Theme.ink)
+                    Spacer(minLength: 8)
+                    StateTag(text: modelText, color: modelColor)
+                }
+                Text("Rechnet nur auf diesem Mac").font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
-        }
-        Card("Ausprobieren", icon: "pencil.line", index: 7) {
-            TextEditor(text: $model.scratch)
-                .font(.system(size: 15, design: .serif))
-                .scrollContentBackground(.hidden)
-                .frame(height: 84)
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.ink.opacity(0.05)))
-            Text("Schreib hier einen Satz. Tab übernimmt das nächste Wort, Esc blendet aus.").font(.system(size: 11)).foregroundStyle(Theme.muted)
+            .frame(width: 270)
         }
     }
 
+    private var memoryNote: String {
+        guard prefs.memoryOn else { return "Merkt sich nichts Neues" }
+        let n = model.notes.count
+        return "\(n) \(n == 1 ? "Eintrag" : "Einträge") · \(prefs.memoryDays) \(prefs.memoryDays == 1 ? "Tag" : "Tage")"
+    }
     private var modelText: String {
         switch model.model {
         case .ready: "Bereit"
@@ -48,9 +70,6 @@ struct HomePage: View {
         case .loading: model.trusted && prefs.enabled ? "Lädt" : "Aus"
         case .problem: "Fehlt"
         }
-    }
-    private var modelNote: String {
-        prefs.model == "gemma" ? "Gemma 4 E2B, rechnet nur auf diesem Mac" : "Apples Modell, rechnet nur auf diesem Mac"
     }
     private var modelColor: Color {
         switch model.model { case .ready: Theme.good; case .asleep, .loading: Theme.ghost; case .problem: Theme.ember }
@@ -73,32 +92,34 @@ struct Banner: View {
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Theme.ember)
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular.tint(Theme.ember.opacity(0.12)), in: .rect(cornerRadius: 16))
+            .tile(Theme.blush, radius: 18)
     }
 }
 
+/// Zahlenkachel. Groß für die wichtigste Zahl.
 private struct Tile: View {
     let value: Int?
     let label: String
     let icon: String
     var suffix = ""
+    var tint = Theme.plain
+    var big = false
     let index: Int
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             Image(systemName: icon).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.accent).frame(height: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(value.map { $0.formatted() + suffix } ?? "–")
-                    .font(.system(size: 24, weight: .medium, design: .serif)).monospacedDigit()
-                    .foregroundStyle(Theme.ink)
-                    .contentTransition(.numericText(value: Double(value ?? 0)))
-                    .animation(Theme.spring, value: value)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                Text(label).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
-            }
+            Spacer(minLength: 12)
+            Text(value.map { $0.formatted() + suffix } ?? "–")
+                .font(.system(size: big ? 40 : 26, weight: .medium, design: .serif)).monospacedDigit()
+                .foregroundStyle(Theme.ink)
+                .contentTransition(.numericText(value: Double(value ?? 0)))
+                .animation(Theme.spring, value: value)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Text(label).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tile(tint)
         .entrance(index)
     }
 }
@@ -154,27 +175,32 @@ final class HeroDemo: ObservableObject {
     }
 }
 
+/// Große Kachel mit Lavendel-Verlauf: Nachsatz schreibt vor.
 private struct Hero: View {
     @ObservedObject var model: AppModel
     @Local private var demo = HeroDemo() // bewusst nicht beobachtet: nur Zeile und Taste zeichnen neu
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
+            Label("So schreibt Nachsatz mit", systemImage: "text.append")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink.opacity(0.8))
+            Spacer(minLength: 16)
             HeroLine(demo: demo)
-                .frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 100, maxHeight: 100, alignment: .topLeading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Beispiel: Nachsatz schreibt den angefangenen Satz grau weiter, Tab übernimmt.")
-            HStack(spacing: 8) {
-                HeroTab(demo: demo); Text("nächstes Wort")
-                Keycap(text: "⇧⇥").padding(.leading, 10); Text("alles")
-                Keycap(text: "esc").padding(.leading, 10); Text("ausblenden")
+            Spacer(minLength: 16)
+            Flow(spacing: 8) {
+                HStack(spacing: 8) { HeroTab(demo: demo); Text("nächstes Wort") }
+                HStack(spacing: 8) { Keycap(text: "⇧⇥"); Text("alles") }.padding(.leading, 6)
+                HStack(spacing: 8) { Keycap(text: "esc"); Text("ausblenden") }.padding(.leading, 6)
             }
             .font(.system(size: 11)).foregroundStyle(Theme.muted)
         }
         .padding(24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .frame(maxWidth: .infinity, minHeight: 250, maxHeight: .infinity, alignment: .topLeading)
+        .tile(Theme.lilac)
         .onAppear { demo.run(model.visible, calm: calm) }
         .onChange(of: model.visible) { _, v in demo.run(v, calm: calm) }
         .onDisappear { demo.run(false, calm: false) }
@@ -185,9 +211,9 @@ private struct HeroLine: View {
     @ObservedObject var demo: HeroDemo
     var body: some View {
         let a = Text(demo.typed).foregroundStyle(Theme.ink)
-        let caret = Text("\u{2009}|\u{2009}").font(.system(size: 25, weight: .light)).foregroundStyle(Theme.ember)
+        let caret = Text("\u{2009}|\u{2009}").font(.system(size: 24, weight: .light)).foregroundStyle(Theme.ember)
         let b = Text(demo.ghost).foregroundStyle(Theme.ghost)
-        Text("\(a)\(caret)\(b)").font(.system(size: 25, design: .serif))
+        Text("\(a)\(caret)\(b)").font(.system(size: 24, design: .serif))
     }
 }
 
@@ -216,14 +242,14 @@ struct PermissionCard: View {
                 HStack(spacing: 10) {
                     Button("Systemeinstellungen öffnen") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                    }.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+                    }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.accent)
                     QuietButton("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
                 }
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Theme.ember.opacity(0.10)), in: .rect(cornerRadius: 24))
+        .tile(Theme.blush)
     }
 }
 
@@ -233,17 +259,31 @@ struct SuggestPage: View {
     @ObservedObject var model: AppModel
     @ObservedObject var prefs: Prefs
     var body: some View {
-        Card("Aussehen", icon: "eye", index: 1) {
+        Card("Aussehen", icon: "eye", tint: Theme.lilac, index: 1) {
             Preview(inline: prefs.inlineText, words: prefs.maxWords)
             Row("Anzeige") { Choice(value: $prefs.inlineText, options: [(true, "Grau im Text"), (false, "Blase darunter")]) }
             Hairline()
             Row("Länge", note: "Kurz ist am schnellsten fertig.") { Choice(value: $prefs.maxWords, options: [(4, "Kurz"), (7, "Mittel"), (12, "Lang")]) }
         }
-        Card("Verhalten", icon: "keyboard", index: 2) {
-            Row("Tab übernimmt", note: "Umschalt-Tab macht jeweils das andere. Esc blendet aus.") {
-                Choice(value: $prefs.tabTakesAll, options: [(false, "Nächstes Wort"), (true, "Alles")])
+        BentoRow {
+            Card("Tasten", icon: "keyboard", tint: Theme.peach, index: 2) {
+                Row("Tab übernimmt", note: "Umschalt-Tab macht jeweils das andere. Esc blendet aus.", stacked: true) {
+                    Choice(value: $prefs.tabTakesAll, options: [(false, "Nächstes Wort"), (true, "Alles")])
+                }
             }
-            Hairline()
+            Card("Sprache und Modell", icon: "globe", index: 3) {
+                Row("Sprache bei kurzen Texten", stacked: true) {
+                    Picker("", selection: $prefs.language) {
+                        Text("Deutsch").tag("de"); Text("Englisch").tag("en"); Text("Französisch").tag("fr"); Text("Spanisch").tag("es"); Text("Italienisch").tag("it")
+                    }.labelsHidden().fixedSize()
+                }
+                Hairline()
+                Row("Sprachmodell", note: "Beide rechnen auf diesem Mac.", stacked: true) {
+                    Choice(value: $prefs.model, options: [("gemma", "Gemma 4 E2B"), ("apple", "Apple")])
+                }
+            }
+        }
+        Card("Verhalten", icon: "slider.horizontal.3", index: 4) {
             Row("Mitten im Satz ergänzen", note: "Wenn du mit der Schreibmarke in einen Satz gehst.") { Switch(on: $prefs.midFill) }
             Hairline()
             Row("Auch ohne lesbares Textfeld", note: "Für Apps wie Claude. Der Vorschlag steht über der angeklickten Stelle und kennt nur das gerade Getippte.") { Switch(on: $prefs.blind) }
@@ -264,15 +304,6 @@ struct SuggestPage: View {
                 .transition(.opacity)
             }
         }
-        Card("Sprache und Modell", icon: "globe", index: 3) {
-            Row("Sprache bei kurzen Texten") {
-                Picker("", selection: $prefs.language) {
-                    Text("Deutsch").tag("de"); Text("Englisch").tag("en"); Text("Französisch").tag("fr"); Text("Spanisch").tag("es"); Text("Italienisch").tag("it")
-                }.labelsHidden().fixedSize()
-            }
-            Hairline()
-            Row("Sprachmodell", note: "Beide rechnen auf diesem Mac.") { Choice(value: $prefs.model, options: [("gemma", "Gemma 4 E2B"), ("apple", "Apple")]) }
-        }
     }
 
     private struct Preview: View {
@@ -287,14 +318,15 @@ struct SuggestPage: View {
                 if !inline {
                     Text(ghost.dropFirst() + "  ⇥").font(.system(size: 12)).lineLimit(1)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 9))
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white))
+                        .shadow(color: .black.opacity(0.10), radius: 4, y: 2)
                         .padding(.leading, 90)
                         .transition(.scale(scale: 0.8, anchor: .topLeading).combined(with: .opacity))
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.ink.opacity(0.05)))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.75)))
             .animation(Theme.spring, value: inline).animation(Theme.spring, value: words)
         }
     }
@@ -304,19 +336,24 @@ struct SuggestPage: View {
 
 struct ProofPage: View {
     @ObservedObject var prefs: Prefs
+    @ObservedObject var stats = Stats.shared
     @Local private var fixed = false
     var body: some View {
-        Card("So sieht es aus", icon: "hand.tap", index: 1) {
-            HStack(spacing: 5) {
-                Text("Ich habe den Termin"); word
-                Text("und komme später.")
+        BentoRow {
+            Card("So sieht es aus", icon: "hand.tap", tint: Theme.sky, index: 1) {
+                HStack(spacing: 5) {
+                    Text("Ich habe den Termin"); word
+                    Text("und komme später.")
+                }
+                .font(.system(size: 17, design: .serif)).foregroundStyle(Theme.ink)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.75)))
+                Text("Klick auf das rote Wort: genau so funktioniert es in deinen Apps.").font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
-            .font(.system(size: 17, design: .serif)).foregroundStyle(Theme.ink)
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.ink.opacity(0.05)))
-            Text("Klick auf das rote Wort: genau so funktioniert es in deinen Apps.").font(.system(size: 11)).foregroundStyle(Theme.muted)
+            Tile(value: stats.fixes, label: "heute korrigiert", icon: "checkmark.seal", tint: Theme.peach, big: true, index: 2)
+                .frame(width: 190)
         }
-        Card("Prüfen", icon: "text.badge.checkmark", index: 2) {
+        Card("Prüfen", icon: "text.badge.checkmark", index: 3) {
             Row("Rechtschreibfehler anzeigen", note: "Rot: Ein Klick korrigiert das Wort.") { Switch(on: $prefs.spelling) }
             Hairline()
             Row("Grammatik und Kommas", note: "Blau: Ein Klick korrigiert den Satz. Nur mit Gemma.") { Switch(on: $prefs.grammar) }
@@ -325,13 +362,20 @@ struct ProofPage: View {
             Text("⌥-Klick ignoriert ein Wort künftig. Mit ⌘Z machst du eine Korrektur rückgängig.").font(.system(size: 11)).foregroundStyle(Theme.muted)
         }
         if !prefs.ignoredWords.isEmpty {
-            Card("Ignorierte Wörter", icon: "eye.slash", index: 3) {
+            Card("Ignorierte Wörter", icon: "eye.slash", tint: Theme.sage, index: 4) {
                 Flow(spacing: 8) {
                     ForEach(prefs.ignoredWords, id: \.self) { w in
                         Button { withAnimation(Theme.spring) { prefs.ignoredWords.removeAll { $0 == w } } } label: {
-                            HStack(spacing: 6) { Text(w); Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.muted) }.font(.system(size: 12))
+                            HStack(spacing: 6) { Text(w); Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.muted) }
+                                .font(.system(size: 12)).foregroundStyle(Theme.ink)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(Capsule().fill(Color.white))
+                                .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+                                .contentShape(.capsule)
                         }
-                        .buttonStyle(.glass).transition(.scale.combined(with: .opacity))
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(w) wieder prüfen")
+                        .transition(.scale.combined(with: .opacity))
                     }
                 }
             }
@@ -374,32 +418,41 @@ struct Flow: Layout {
 
 // MARK: Gedächtnis
 
+/// Einträge einer App, neueste zuerst.
+private struct NoteGroup: Identifiable {
+    let id: String
+    let notes: [Note]
+}
+
 struct MemoryPage: View {
     @ObservedObject var model: AppModel
     @ObservedObject var prefs: Prefs
     @Local private var asking = false
+    @Local private var openApp: String? = nil
     private let names = ["Aus", "Leicht", "Mittel", "Stark"]
 
     var body: some View {
-        Card("Persönlicher Stil", icon: "signature", index: 1) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(names[prefs.style]).font(.system(size: 24, weight: .medium, design: .serif)).foregroundStyle(Theme.ink)
-                    .contentTransition(.numericText())
-                Spacer()
-                Bars(level: prefs.style)
+        BentoRow {
+            Card("Persönlicher Stil", icon: "signature", tint: Theme.lilac, index: 1) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(names[prefs.style]).font(.system(size: 24, weight: .medium, design: .serif)).foregroundStyle(Theme.ink)
+                        .contentTransition(.numericText())
+                    Spacer()
+                    Bars(level: prefs.style)
+                }
+                Slider(value: Binding(get: { Double(prefs.style) }, set: { v in withAnimation(Theme.spring) { prefs.style = Int(v.rounded()) } }), in: 0...3, step: 1) { EmptyView() }
+                    .labelsHidden()
+                Text("Wie sehr Vorschläge nach deinen eigenen Wörtern und Wendungen klingen. Bei Stark übernimmt Nachsatz öfter ganze frühere Sätze.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
-            Slider(value: Binding(get: { Double(prefs.style) }, set: { v in withAnimation(Theme.spring) { prefs.style = Int(v.rounded()) } }), in: 0...3, step: 1) { EmptyView() }
-                .labelsHidden()
-            Text("Wie sehr Vorschläge nach deinen eigenen Wörtern und Wendungen klingen. Bei Stark übernimmt Nachsatz öfter ganze frühere Sätze.")
-                .font(.system(size: 11)).foregroundStyle(Theme.muted)
+            .disabled(!prefs.memoryOn || prefs.model != "gemma")
+            Card("Über mich", icon: "person.text.rectangle", index: 2) {
+                TextEditor(text: $prefs.about).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 80).padding(10)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.canvas))
+                Text("Zum Beispiel Name, Beruf, Duzen oder Siezen. Bleibt auf diesem Mac.").font(.system(size: 11)).foregroundStyle(Theme.muted)
+            }
         }
-        .disabled(!prefs.memoryOn || prefs.model != "gemma")
-        Card("Über mich", icon: "person.text.rectangle", index: 2) {
-            TextEditor(text: $prefs.about).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 60).padding(10)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.ink.opacity(0.05)))
-            Text("Zum Beispiel Name, Beruf, Duzen oder Siezen. Bleibt auf diesem Mac.").font(.system(size: 11)).foregroundStyle(Theme.muted)
-        }
-        Card("Merken", icon: "lock.shield", index: 3) {
+        Card("Merken", icon: "lock.shield", tint: Theme.sage, index: 3) {
             Row("Getipptes als Kontext merken", note: "Verschlüsselt auf diesem Mac. Passwortfelder und ausgeschlossene Apps bleiben außen vor. Private Browserfenster werden nicht erkannt.") { Switch(on: $prefs.memoryOn) }
             Hairline()
             Row("Behalten für") {
@@ -411,22 +464,74 @@ struct MemoryPage: View {
         Card("\(model.notes.count) \(model.notes.count == 1 ? "Eintrag" : "Einträge")", icon: "tray.full", index: 4) {
             if model.notes.isEmpty {
                 Text("Noch nichts gemerkt. Einträge erscheinen, sobald du in einer erlaubten App ein paar Sätze schreibst.").font(.system(size: 12)).foregroundStyle(Theme.muted)
-            }
-            LazyVStack(spacing: 10) {
-                ForEach(model.notes) { n in
-                    NoteRow(note: n) { model.delete(n) }
-                        .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .trailing).combined(with: .opacity)))
+            } else {
+                Text("Ein Stapel je App. Klick auf einen Stapel zeigt seine Einträge.").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 196), spacing: Theme.gap)], spacing: Theme.gap) {
+                    ForEach(groups) { g in
+                        StackTile(group: g, open: openApp == g.id) {
+                            withAnimation(Theme.spring) { openApp = openApp == g.id ? nil : g.id }
+                        }
+                    }
                 }
+            }
+            if let app = openApp, let g = groups.first(where: { $0.id == app }) {
+                Hairline()
+                HStack {
+                    Text("Aus \(AppModel.name(app))").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Spacer()
+                    Button { withAnimation(Theme.spring) { openApp = nil } } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 14)) }
+                        .buttonStyle(.borderless).foregroundStyle(Theme.muted).help("Stapel schließen").accessibilityLabel("Stapel schließen")
+                }
+                LazyVStack(spacing: 10) {
+                    ForEach(g.notes) { n in
+                        NoteRow(note: n) { model.delete(n) }
+                            .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .trailing).combined(with: .opacity)))
+                    }
+                }
+                .transition(.opacity)
             }
             if !model.notes.isEmpty {
                 QuietButton("Alles löschen …") { asking = true }
                     .confirmationDialog("Alle \(model.notes.count) Einträge löschen?", isPresented: $asking) {
-                        Button("Alles löschen", role: .destructive) { model.clearNotes() }
+                        Button("Alles löschen", role: .destructive) { openApp = nil; model.clearNotes() }
                         Button("Abbrechen", role: .cancel) {}
                     } message: { Text("Das lässt sich nicht rückgängig machen.") }
             }
         }
         .onAppear { model.loadNotes() }
+    }
+
+    private var groups: [NoteGroup] {
+        Dictionary(grouping: model.notes, by: \.app)
+            .map { NoteGroup(id: $0.key, notes: $0.value.sorted { $0.date > $1.date }) }
+            .sorted { ($0.notes.first?.date ?? .distantPast) > ($1.notes.first?.date ?? .distantPast) }
+    }
+
+    /// Ein Papierstapel mit App-Symbol und Anzahl.
+    private struct StackTile: View {
+        let group: NoteGroup
+        let open: Bool
+        let action: () -> Void
+        var body: some View {
+            Button(action: action) {
+                VStack(alignment: .leading, spacing: 10) {
+                    PaperStack(texts: group.notes.map(\.text), width: 140, height: 100)
+                    HStack(spacing: 8) {
+                        Image(nsImage: AppModel.icon(group.id)).resizable().frame(width: 18, height: 18)
+                        Text(AppModel.name(group.id)).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(group.notes.count.formatted()).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.muted)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(open ? Theme.lilac[0].opacity(0.7) : Theme.canvas))
+                .contentShape(.rect(cornerRadius: 20))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(AppModel.name(group.id)), \(group.notes.count) \(group.notes.count == 1 ? "Eintrag" : "Einträge")")
+            .accessibilityAddTraits(open ? .isSelected : [])
+        }
     }
 
     private struct Bars: View {
@@ -459,7 +564,7 @@ struct MemoryPage: View {
                     .help("Eintrag löschen").accessibilityLabel("Eintrag löschen")
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.ink.opacity(hover ? 0.08 : 0.04)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hover ? Theme.canvas : Theme.canvas.opacity(0.6)))
             .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
         }
     }
@@ -492,8 +597,8 @@ struct AppsPage: View {
                         .buttonStyle(.borderless).disabled(!on || !prefs.memoryOn)
                         .help(prefs.remembers(a.id) ? "Merkt sich Getipptes" : "Merkt sich nichts").accessibilityLabel("Aus \(a.name) merken")
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.ink.opacity(0.04)))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.canvas))
                 }
             }
         }
@@ -507,7 +612,7 @@ struct GeneralPage: View {
     @ObservedObject var prefs: Prefs
     @ObservedObject var stats = Stats.shared
     var body: some View {
-        Card("Nachsatz", icon: "power", index: 1) {
+        Card("Nachsatz", icon: "power", tint: Theme.peach, index: 1) {
             Row("Vorschläge aktiv") { Switch(on: $prefs.enabled) }
             Hairline()
             Row("Wortzähler in der Menüleiste", note: "Wie viele Wörter Nachsatz für dich vervollständigt hat. Insgesamt bisher: \(stats.total.formatted())") {
@@ -522,21 +627,23 @@ struct GeneralPage: View {
             }
             .onAppear { if !model.demo { model.login = SMAppService.mainApp.status == .enabled } }
         }
-        Card("Freigabe", icon: "hand.raised", index: 2) {
-            Row("Bedienungshilfen", note: "Nötig, um Textfelder zu lesen und Tab zu erkennen.") {
-                StateTag(text: model.trusted ? "Erteilt" : "Fehlt", color: model.trusted ? Theme.good : Theme.ember)
-            }
-            if !model.trusted { PermissionCard() }
-            if prefs.screen {
-                Hairline()
-                Row("Bildschirmaufnahme", note: "Nur für „Bildschirm als Kontext“. Das Bild wird sofort in Text umgewandelt und verworfen.") {
-                    StateTag(text: model.screenAllowed ? "Erteilt" : "Fehlt", color: model.screenAllowed ? Theme.good : Theme.ember)
+        BentoRow {
+            Card("Freigaben", icon: "hand.raised", index: 2) {
+                Row("Bedienungshilfen", note: "Nötig, um Textfelder zu lesen und Tab zu erkennen.") {
+                    StateTag(text: model.trusted ? "Erteilt" : "Fehlt", color: model.trusted ? Theme.good : Theme.ember)
+                }
+                if prefs.screen {
+                    Hairline()
+                    Row("Bildschirmaufnahme", note: "Nur für „Bildschirm als Kontext“. Das Bild wird sofort in Text umgewandelt und verworfen.") {
+                        StateTag(text: model.screenAllowed ? "Erteilt" : "Fehlt", color: model.screenAllowed ? Theme.good : Theme.ember)
+                    }
                 }
             }
+            Card("Privatsphäre", icon: "lock", tint: Theme.sage, index: 3) {
+                Text("Alles bleibt auf diesem Mac. Das Modell läuft lokal und ohne Netz. Protokolle enthalten nur App, Feldart, Längen und Zeiten, nie deinen Text und nie Bildschirminhalte.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
         }
-        Card("Privatsphäre", icon: "lock", index: 3) {
-            Text("Alles bleibt auf diesem Mac. Das Modell läuft lokal und ohne Netz. Protokolle enthalten nur App, Feldart, Längen und Zeiten, nie deinen Text und nie Bildschirminhalte.")
-                .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-        }
+        if !model.trusted { PermissionCard() }
     }
 }

@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Optional screen context ("Bildschirm als Kontext", off by default): while you type, Nachsatz reads the visible text of the screen at most every 45 seconds with on-device text recognition and gives up to 600 characters near the caret to the model. Needs the Screen Recording permission.
+- New light bento layout for the main window: rounded tiles in different sizes, some with soft gradients, instead of Liquid Glass. The window is always light.
+- Memory entries are shown as paper stacks, one per app. Click a stack to see and delete its entries.
+- New app icon in the same style.
 
 ## 0.1.0
 
