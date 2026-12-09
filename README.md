@@ -87,7 +87,7 @@ Reproduce with `swift run -c release Compare llama neu` and `swift run -c releas
 
 ## Privacy
 
-Nachsatz needs the Accessibility permission, which lets it read text fields and key presses. [PRIVACY.md](PRIVACY.md) explains exactly what it reads, keeps and logs. Please read it before granting access.
+Nachsatz needs the Accessibility permission, which lets it read text fields and key presses. "Ganz ausschalten" in the menu bar switches it off completely without quitting: it then reads nothing and suggests nothing until you switch it on again. [PRIVACY.md](PRIVACY.md) explains exactly what it reads, keeps and logs. Please read it before granting access.
 
 ## How it works
 

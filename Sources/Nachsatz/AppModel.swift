@@ -90,7 +90,7 @@ final class AppModel: ObservableObject {
     var demo = false
     weak var controller: Controller?
 
-    var active: Bool { trusted && Prefs.shared.enabled && !modelBroken }
+    var active: Bool { trusted && Prefs.shared.enabled && !Prefs.shared.paused && !modelBroken }
     var modelBroken: Bool { if case .problem = model { true } else { false } }
 
     func refresh() {

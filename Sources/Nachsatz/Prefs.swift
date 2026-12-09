@@ -7,6 +7,8 @@ final class Prefs: ObservableObject {
     private let d = UserDefaults(suiteName: "local.nachsatz.settings") ?? .standard
 
     @Published var enabled: Bool { didSet { d.set(enabled, forKey: "enabled") } }
+    /// Ganz aus: keine Tasten, Felder oder Bildschirminhalte lesen, nichts ergänzen. Die App bleibt offen.
+    @Published var paused: Bool { didSet { d.set(paused, forKey: "paused") } }
     @Published var maxWords: Int { didSet { d.set(maxWords, forKey: "maxWords") } }
     @Published var tabTakesAll: Bool { didSet { d.set(tabTakesAll, forKey: "tabTakesAll") } }
     @Published var language: String { didSet { d.set(language, forKey: "language") } }
@@ -40,12 +42,13 @@ final class Prefs: ObservableObject {
             d.set(true, forKey: "migrated")
         }
         d.register(defaults: [
-            "enabled": true, "maxWords": 7, "tabTakesAll": false, "language": "de", "about": "", "model": "gemma", "midFill": true, "spelling": true, "grammar": true, "blind": true, "screen": false, "menuCount": "today", "inlineText": true, "ignoredWords": [String](), "memoryOn": true, "memoryDays": 5, "style": 2, "memoryExcluded": [String](),
+            "enabled": true, "paused": false, "maxWords": 7, "tabTakesAll": false, "language": "de", "about": "", "model": "gemma", "midFill": true, "spelling": true, "grammar": true, "blind": true, "screen": false, "menuCount": "today", "inlineText": true, "ignoredWords": [String](), "memoryOn": true, "memoryDays": 5, "style": 2, "memoryExcluded": [String](),
             "excluded": ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
                          "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
                          "com.1password.1password", "com.bitwarden.desktop", "com.apple.Passwords", "com.apple.keychainaccess"],
         ])
         enabled = d.bool(forKey: "enabled")
+        paused = d.bool(forKey: "paused")
         maxWords = d.integer(forKey: "maxWords")
         tabTakesAll = d.bool(forKey: "tabTakesAll")
         language = d.string(forKey: "language") ?? "de"

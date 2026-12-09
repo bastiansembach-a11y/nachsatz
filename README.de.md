@@ -45,7 +45,7 @@ Danach unter **Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen
 
 ## Datenschutz
 
-Nachsatz braucht die Bedienungshilfen und kann damit Textfelder und Tastendrücke lesen. Was genau gelesen, behalten und protokolliert wird, steht in [PRIVACY.md](PRIVACY.md). Bitte vorher lesen.
+Nachsatz braucht die Bedienungshilfen und kann damit Textfelder und Tastendrücke lesen. Mit „Ganz ausschalten“ in der Menüleiste schaltest du es komplett aus, ohne es zu beenden: Dann liest es nichts und ergänzt nichts, bis du es wieder einschaltest. Was genau gelesen, behalten und protokolliert wird, steht in [PRIVACY.md](PRIVACY.md). Bitte vorher lesen.
 
 Alles Weitere (Messwerte, Apps, Aufbau, Entwicklung) steht in der [englischen README](README.md).
 

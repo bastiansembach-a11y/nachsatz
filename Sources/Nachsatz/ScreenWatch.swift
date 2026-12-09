@@ -27,7 +27,7 @@ final class ScreenWatch {
     /// Text, der zuletzt um dieses Feld herum zu sehen war. Stößt bei Bedarf eine neue Aufnahme an,
     /// wartet aber nie darauf, damit der Vorschlag nicht langsamer wird.
     func context(for c: FieldContext) -> String {
-        guard Prefs.shared.screen, !IsSecureEventInputEnabled(), Self.allowed else { forget(); return "" }
+        guard Prefs.shared.screen, !Prefs.shared.paused, !IsSecureEventInputEnabled(), Self.allowed else { forget(); return "" }
         let now = Date()
         if tried.pid != c.pid || now.timeIntervalSince(tried.at) > Self.interval { refresh(c) }
         // Zu alt, weil die Aufnahme länger nicht klappt: lieber nichts als Überholtes.
@@ -51,7 +51,7 @@ final class ScreenWatch {
             let lines = await Self.capture(around: caret, hiding: hidden)
             guard let self, !Task.isCancelled else { return }
             self.running = nil
-            guard let lines, Prefs.shared.screen, !IsSecureEventInputEnabled() else {
+            guard let lines, Prefs.shared.screen, !Prefs.shared.paused, !IsSecureEventInputEnabled() else {
                 self.log.notice("Bildschirm nicht gelesen")
                 return
             }

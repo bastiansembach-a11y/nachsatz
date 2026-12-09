@@ -12,6 +12,17 @@ Nachsatz has access to what you type. This page says what it does with it.
 
 It ignores password fields, search fields, everything typed while macOS reports secure input, and excluded apps.
 
+## Switching it off completely
+
+"Ganz ausschalten" in the menu bar (or under Allgemein) turns Nachsatz off while it keeps running. The menu bar icon changes to a pause symbol. Until you switch it on again:
+
+- the keyboard and mouse tap is removed, so no key presses, clicks or scrolling reach Nachsatz,
+- no text field, screen content or app is read, and no suggestions or underlines are shown,
+- the model server is stopped,
+- text typed just before switching off that is not yet in the memory is discarded, not stored.
+
+The setting survives a restart. Notes already in the memory stay there until they expire or you delete them.
+
 ## What leaves your Mac
 
 Nothing. The model server listens on `127.0.0.1` only, on a random port with a random key, and is started with `--offline`. Nachsatz makes no other connections. `scripts/setup.sh` downloads the model once, if you agree.

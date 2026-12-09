@@ -11,7 +11,8 @@ struct HomePage: View {
     @ObservedObject var stats = Stats.shared
 
     var body: some View {
-        if !model.trusted { PermissionCard().transition(.scale(scale: 0.96).combined(with: .opacity)) }
+        if prefs.paused { PausedCard(prefs: prefs).transition(.scale(scale: 0.96).combined(with: .opacity)) }
+        if !model.trusted, !prefs.paused { PermissionCard().transition(.scale(scale: 0.96).combined(with: .opacity)) }
         if model.rival { Banner(text: "Cotypist läuft auch. Bitte eines von beiden beenden, sonst streiten sie um Tab.") }
         if case .problem(let p) = model.model { Banner(text: p) }
         BentoRow {
@@ -67,7 +68,7 @@ struct HomePage: View {
         switch model.model {
         case .ready: "Bereit"
         case .asleep: "Schläft"
-        case .loading: model.trusted && prefs.enabled ? "Lädt" : "Aus"
+        case .loading: model.trusted && prefs.enabled && !prefs.paused ? "Lädt" : "Aus"
         case .problem: "Fehlt"
         }
     }
@@ -220,6 +221,27 @@ private struct HeroLine: View {
 private struct HeroTab: View {
     @ObservedObject var demo: HeroDemo
     var body: some View { Keycap(text: "⇥ Tab", down: demo.tab) }
+}
+
+/// Steht oben, solange Nachsatz ganz aus ist.
+struct PausedCard: View {
+    @ObservedObject var prefs: Prefs
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            Image(systemName: "pause.circle.fill").font(.system(size: 30)).foregroundStyle(Theme.muted)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Nachsatz ist ganz aus").font(.system(size: 17, weight: .medium, design: .serif)).foregroundStyle(Theme.ink)
+                Text("Liest keine Tasten, Textfelder oder Bildschirminhalte und ergänzt nichts. Die App bleibt nur geöffnet.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Einschalten") { withAnimation(Theme.spring) { prefs.paused = false } }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.accent)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tile(Theme.sky)
+    }
 }
 
 struct PermissionCard: View {
@@ -613,7 +635,11 @@ struct GeneralPage: View {
     @ObservedObject var stats = Stats.shared
     var body: some View {
         Card("Nachsatz", icon: "power", tint: Theme.peach, index: 1) {
-            Row("Vorschläge aktiv") { Switch(on: $prefs.enabled) }
+            Row("Ganz ausschalten", note: "Liest keine Tasten, Textfelder oder Bildschirminhalte mehr und ergänzt nichts, als wäre Nachsatz beendet. Die App bleibt offen. Auch über die Menüleiste.") {
+                Switch(on: $prefs.paused)
+            }
+            Hairline()
+            Row("Vorschläge aktiv") { Switch(on: $prefs.enabled) }.disabled(prefs.paused).opacity(prefs.paused ? 0.5 : 1)
             Hairline()
             Row("Wortzähler in der Menüleiste", note: "Wie viele Wörter Nachsatz für dich vervollständigt hat. Insgesamt bisher: \(stats.total.formatted())") {
                 Choice(value: $prefs.menuCount, options: [("today", "Heute"), ("total", "Gesamt"), ("off", "Aus")])

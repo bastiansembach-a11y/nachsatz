@@ -12,8 +12,8 @@ struct MainView: View {
         ZStack {
             Paper()
             HStack(spacing: 0) {
-                Sidebar(page: page, trusted: model.trusted, broken: model.modelBroken, enabled: prefs.enabled, moving: model.visible,
-                        select: { model.page = $0 }, toggle: { prefs.enabled.toggle() })
+                Sidebar(page: page, trusted: model.trusted, broken: model.modelBroken, enabled: prefs.enabled, paused: prefs.paused, moving: model.visible,
+                        select: { model.page = $0 }, toggle: { prefs.enabled.toggle() }, resume: { prefs.paused = false })
                     .frame(width: 204)
                     .padding(.leading, 8).padding(.vertical, 8)
                 PageScroll(page: page, model: model, prefs: prefs)
@@ -68,9 +68,11 @@ private struct Sidebar: View {
     let trusted: Bool
     let broken: Bool
     let enabled: Bool
+    let paused: Bool
     let moving: Bool
     let select: (Page) -> Void
     let toggle: () -> Void
+    let resume: () -> Void
     @Local private var hover: Page?
     private let rowHeight: CGFloat = 38
 
@@ -113,20 +115,25 @@ private struct Sidebar: View {
     }
 
     private var status: some View {
-        let text = !trusted ? "Freigabe fehlt" : (!enabled ? "Pausiert" : (broken ? "Modell fehlt" : "Aktiv"))
-        let color = !trusted || broken ? Theme.ember : (enabled ? Theme.good : Theme.ghost)
-        return Button { if trusted { toggle() } else { select(.home) } } label: {
+        let text = paused ? "Ganz aus" : (!trusted ? "Freigabe fehlt" : (!enabled ? "Pausiert" : (broken ? "Modell fehlt" : "Aktiv")))
+        let color = paused ? Theme.ghost : (!trusted || broken ? Theme.ember : (enabled ? Theme.good : Theme.ghost))
+        return Button { if paused { resume() } else if trusted { toggle() } else { select(.home) } } label: {
             HStack(spacing: 9) {
                 Circle().fill(color).frame(width: 8, height: 8)
                 Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
                 Spacer()
-                if trusted { Image(systemName: enabled ? "pause.fill" : "play.fill").font(.system(size: 10)).foregroundStyle(Theme.muted).contentTransition(.symbolEffect(.replace)) }
+                if paused {
+                    Image(systemName: "power").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                } else if trusted {
+                    Image(systemName: enabled ? "pause.fill" : "play.fill").font(.system(size: 10)).foregroundStyle(Theme.muted).contentTransition(.symbolEffect(.replace))
+                }
             }
             .padding(.horizontal, 13).padding(.vertical, 10)
             .background(Capsule().fill(color.opacity(0.14)))
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .help(paused ? "Nachsatz wieder einschalten" : "")
         .animation(Theme.spring, value: text)
     }
 }
