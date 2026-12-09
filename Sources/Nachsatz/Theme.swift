@@ -19,18 +19,93 @@ enum Theme {
     static let ember = dyn(0xB04A24, 0xE88B5C)
     static let good = dyn(0x5F7A3A, 0xA9C27B)
     static let spring = Animation.spring(response: 0.36, dampingFraction: 0.92)
-    static let paper = [dyn(0xFAF5EA, 0x211A15), dyn(0xF1E6D3, 0x191310)]
+
+    // Bento: helles Papier, darauf Kacheln, einige mit weichem Verlauf. Das Fenster ist immer hell.
+    static func rgb(_ v: UInt32) -> Color {
+        Color(.sRGB, red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255)
+    }
+    static let canvas = rgb(0xF6F3EF)
+    static let plain = [Color.white, Color.white]
+    static let peach = [rgb(0xFFDCC8), rgb(0xFFF4EA)]
+    static let sage = [rgb(0xD2E8D9), rgb(0xF2F9F3)]
+    static let lilac = [rgb(0xE1DCFA), rgb(0xF7F5FF)]
+    static let sky = [rgb(0xD4E8FC), rgb(0xF2F7FF)]
+    static let blush = [rgb(0xFFE0D6), rgb(0xFFF6F1)]
+    static let radius: CGFloat = 26
+    static let gap: CGFloat = 14
 }
 
-/// Papier: fast einfarbig, mit einem Hauch Licht von oben. Bewegt sich nicht.
+/// Heller Hintergrund mit zwei blassen Farbtupfern in den Ecken. Bewegt sich nicht.
 struct Paper: View {
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
         ZStack {
-            LinearGradient(colors: Theme.paper, startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [.white.opacity(scheme == .dark ? 0.04 : 0.55), .clear], center: UnitPoint(x: 0.7, y: 0), startRadius: 0, endRadius: 620)
+            Theme.canvas
+            RadialGradient(colors: [Theme.lilac[0].opacity(0.45), .clear], center: UnitPoint(x: 0.9, y: 0), startRadius: 0, endRadius: 560)
+            RadialGradient(colors: [Theme.peach[0].opacity(0.35), .clear], center: UnitPoint(x: 0.15, y: 1), startRadius: 0, endRadius: 520)
         }
         .ignoresSafeArea()
+    }
+}
+
+extension View {
+    /// Bento-Kachel: abgerundet, hell, weicher Schatten, auf Wunsch mit Verlauf.
+    func tile(_ colors: [Color] = Theme.plain, radius: CGFloat = Theme.radius) -> some View {
+        background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                   in: .rect(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.9), lineWidth: 1))
+            .shadow(color: .black.opacity(0.06), radius: 14, y: 6)
+    }
+}
+
+/// Kacheln nebeneinander, alle so hoch wie die höchste.
+struct BentoRow<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        HStack(alignment: .top, spacing: Theme.gap) { content }
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Einträge als Papierstapel. Fährt die Maus darüber, fächert er sich auf.
+struct PaperStack: View {
+    let texts: [String]
+    let empty: String
+    let width: CGFloat
+    let height: CGFloat
+    @Local private var open = false
+    @Environment(\.accessibilityReduceMotion) private var calm
+    private static let tilt: [Double] = [0, -5, 6]
+
+    init(texts: [String], empty: String = "Noch leer", width: CGFloat = 150, height: CGFloat = 108) {
+        self.texts = texts; self.empty = empty; self.width = width; self.height = height
+    }
+
+    var body: some View {
+        let n = max(1, min(3, texts.count))
+        ZStack {
+            ForEach((0..<n).reversed(), id: \.self) { i in
+                sheet(i < texts.count ? texts[i] : nil)
+                    .rotationEffect(.degrees(Self.tilt[i] * (open ? 2.2 : 1)))
+                    .offset(x: CGFloat(i) * (open ? 26 : 5), y: CGFloat(i) * -5)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height + 26)
+        .onHover { h in withAnimation(calm ? nil : Animation.spring(response: 0.35, dampingFraction: 0.7)) { open = h } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(texts.isEmpty ? empty : "\(texts.count) \(texts.count == 1 ? "Eintrag" : "Einträge")")
+    }
+
+    private func sheet(_ t: String?) -> some View {
+        Text(t ?? empty)
+            .font(.system(size: 11, design: .serif))
+            .foregroundStyle(t == nil ? Theme.ghost : Theme.ink.opacity(0.8))
+            .lineLimit(5)
+            .padding(12)
+            .frame(width: width, height: height, alignment: .topLeading)
+            .background(Color.white, in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.ink.opacity(0.06), lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 4, y: 2)
     }
 }
 
@@ -50,46 +125,58 @@ extension View {
     func entrance(_ i: Int) -> some View { modifier(Entrance(index: i)) }
 }
 
-/// Glasfläche mit Überschrift.
+/// Bento-Kachel mit Überschrift.
 struct Card<Content: View>: View {
     var title: String?
     var icon: String?
+    var tint: [Color]
     let index: Int
     let content: Content
-    init(_ title: String? = nil, icon: String? = nil, index: Int = 0, @ViewBuilder content: () -> Content) {
-        self.title = title; self.icon = icon; self.index = index; self.content = content()
+    init(_ title: String? = nil, icon: String? = nil, tint: [Color] = Theme.plain, index: Int = 0, @ViewBuilder content: () -> Content) {
+        self.title = title; self.icon = icon; self.tint = tint; self.index = index; self.content = content()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let title {
                 HStack(spacing: 7) {
                     if let icon { Image(systemName: icon).foregroundStyle(Theme.accent) }
-                    Text(title).foregroundStyle(Theme.ink)
+                    Text(title).foregroundStyle(Theme.ink.opacity(0.8))
                 }
                 .font(.system(size: 13, weight: .semibold))
             }
             content
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tile(tint)
         .entrance(index)
     }
 }
 
+/// Einstellung mit Bedienelement daneben, in schmalen Kacheln darunter (`stacked`).
 struct Row<Trailing: View>: View {
     let title: String
     var note: String?
+    var stacked: Bool
     let trailing: Trailing
-    init(_ title: String, note: String? = nil, @ViewBuilder trailing: () -> Trailing) { self.title = title; self.note = note; self.trailing = trailing() }
+    init(_ title: String, note: String? = nil, stacked: Bool = false, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title; self.note = note; self.stacked = stacked; self.trailing = trailing()
+    }
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13)).foregroundStyle(Theme.ink)
-                if let note { Text(note).font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+        if stacked {
+            VStack(alignment: .leading, spacing: 8) { labels; trailing }
+        } else {
+            HStack(alignment: .center, spacing: 16) {
+                labels
+                Spacer(minLength: 8)
+                trailing
             }
-            Spacer(minLength: 8)
-            trailing
+        }
+    }
+    private var labels: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 13)).foregroundStyle(Theme.ink)
+            if let note { Text(note).font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
         }
     }
 }
@@ -129,7 +216,7 @@ struct Choice<T: Hashable>: View {
     }
 }
 
-/// Ruhiger Glasknopf neben einem betonten.
+/// Ruhiger heller Knopf neben einem betonten.
 struct QuietButton: View {
     let title: String
     let action: () -> Void
@@ -140,7 +227,9 @@ struct QuietButton: View {
             Text(title).font(.system(size: 13)).foregroundStyle(Theme.ink).padding(.horizontal, 14).padding(.vertical, 6).contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .background(Capsule().fill(Color.white))
+        .overlay(Capsule().strokeBorder(Theme.ink.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(hover ? 0.10 : 0.05), radius: hover ? 6 : 3, y: 1)
         .scaleEffect(hover ? 1.03 : 1)
         .onHover { h in withAnimation(Theme.spring) { hover = h } }
     }
@@ -155,7 +244,7 @@ struct Keycap: View {
         Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background {
-                RoundedRectangle(cornerRadius: 8).fill(.background.opacity(0.6))
+                RoundedRectangle(cornerRadius: 8).fill(Color.white)
                 RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(down ? 0.35 : 0))
                 RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.ink.opacity(0.14), lineWidth: 0.5)
             }
