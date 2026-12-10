@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "anthropic.claude-code",
+    "swiftlang.swift-vscode",
+    "editorconfig.editorconfig",
+    "github.vscode-github-actions",
+    "timonwong.shellcheck",
+    "davidanson.vscode-markdownlint"
+  ]
+}

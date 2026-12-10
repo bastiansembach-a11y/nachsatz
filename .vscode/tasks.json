@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Logik-Tests",
+      "type": "shell",
+      "command": "swift run -c release Check --logic",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "label": "App bauen",
+      "type": "shell",
+      "command": "./build.sh",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "label": "Selbsttest",
+      "type": "shell",
+      "command": "Nachsatz.app/Contents/MacOS/Nachsatz --selftest out.png",
+      "dependsOn": "App bauen",
+      "problemMatcher": []
+    },
+    {
+      "label": "Vor dem Pull Request (alles prüfen)",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Logik-Tests", "Selbsttest"],
+      "problemMatcher": []
+    },
+    {
+      "label": "App öffnen",
+      "type": "shell",
+      "command": "open Nachsatz.app",
+      "dependsOn": "App bauen",
+      "problemMatcher": []
+    },
+    {
+      "label": "Einrichten (llama.cpp + Modell)",
+      "type": "shell",
+      "command": "./scripts/setup.sh",
+      "problemMatcher": []
+    }
+  ]
+}
