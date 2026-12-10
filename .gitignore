@@ -6,3 +6,4 @@
 memory.bin
 .DS_Store
 *.log
+graphify-out/
