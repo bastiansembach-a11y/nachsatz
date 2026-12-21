@@ -78,6 +78,20 @@ fin("I really ", " appreciate it. I will", "appreciate it.")
 fin("Lieferung kommt ", " am 14. Dezember an", "am 14. Dezember an")
 fin("Ich frage ", " Dr. Lind heute", "Dr. Lind heute")
 
+// Sicherheitsschwelle: Bausteine mit Wahrscheinlichkeit, Ergebnis ist die sichere Ausgabe
+func conf(_ t: String, _ toks: [(String, Double)], _ want: String?) {
+    let f = Completion.plan(t)?.forced ?? ""
+    same(Completion.confident(toks.map { Completion.Token(Array($0.0.utf8), $0.1) }, forced: f, sure: 0.35), want, "Schwelle \(t.debugDescription)")
+}
+conf("Hallo ", [(" Frau", 0.9), (" Berger", 0.8), (",", 0.2)], " Frau Berger") // Komma unsicher: Wörter bleiben
+conf("Hallo ", [(" Frau", 0.9), (" Ber", 0.8), ("ger", 0.3)], " Frau")            // Wortteil unsicher: ganzes Wort weg
+conf("Hallo ", [(" Frau", 0.2), (" Berger", 0.9)], "")                            // schon das erste Wort unsicher
+conf("Hallo ", [(" Frau", 0.9), (" Berger", 0.9)], nil)                           // alles sicher
+conf("Rückm", [("Rück", 0.01), ("meldung", 0.05), (" und", 0.9), (" danke", 0.3)], "Rückmeldung und") // Wortende zählt nicht
+conf("Ihre Rückm", [(" Rück", 0.01), ("meldung", 0.05), (" und", 0.2)], " Rückmeldung")
+conf("Grüße an ", [(" Jü", 0.9), ("rgen", 0.9), (" und", 0.3)], " Jürgen")
+if Completion.confident([Completion.Token(Array(" Frau".utf8), 0.01)], forced: " ", sure: 0) != nil { failed += 1; print("FEHLER Schwelle 0 muss aus sein") }
+
 // Tipp-Erkennung
 func same(_ a: String?, _ b: String?, _ n: String) { if a != b { failed += 1; print("FEHLER \(n): \(String(describing: a)) statt \(String(describing: b))") } }
 var ts = TypingSession(); ts.typed("ich"); ts.read("Altes Zitat. ich"); ts.typed(" komme"); same(ts.text, "ich komme", "Tippen hinter Vorhandenem")
