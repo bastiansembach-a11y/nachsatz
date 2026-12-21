@@ -78,6 +78,20 @@ fin("I really ", " appreciate it. I will", "appreciate it.")
 fin("Lieferung kommt ", " am 14. Dezember an", "am 14. Dezember an")
 fin("Ich frage ", " Dr. Lind heute", "Dr. Lind heute")
 
+// Sicherheitsschwelle: Bausteine mit Wahrscheinlichkeit, Ergebnis ist die sichere Ausgabe
+func conf(_ t: String, _ toks: [(String, Double)], _ want: String?) {
+    let f = Completion.plan(t)?.forced ?? ""
+    same(Completion.confident(toks.map { Completion.Token(Array($0.0.utf8), $0.1) }, forced: f, sure: 0.35), want, "Schwelle \(t.debugDescription)")
+}
+conf("Hallo ", [(" Frau", 0.9), (" Berger", 0.8), (",", 0.2)], " Frau Berger") // Komma unsicher: Wörter bleiben
+conf("Hallo ", [(" Frau", 0.9), (" Ber", 0.8), ("ger", 0.3)], " Frau")            // Wortteil unsicher: ganzes Wort weg
+conf("Hallo ", [(" Frau", 0.2), (" Berger", 0.9)], "")                            // schon das erste Wort unsicher
+conf("Hallo ", [(" Frau", 0.9), (" Berger", 0.9)], nil)                           // alles sicher
+conf("Rückm", [("Rück", 0.01), ("meldung", 0.05), (" und", 0.9), (" danke", 0.3)], "Rückmeldung und") // Wortende zählt nicht
+conf("Ihre Rückm", [(" Rück", 0.01), ("meldung", 0.05), (" und", 0.2)], " Rückmeldung")
+conf("Grüße an ", [(" Jü", 0.9), ("rgen", 0.9), (" und", 0.3)], " Jürgen")
+if Completion.confident([Completion.Token(Array(" Frau".utf8), 0.01)], forced: " ", sure: 0) != nil { failed += 1; print("FEHLER Schwelle 0 muss aus sein") }
+
 // Tipp-Erkennung
 func same(_ a: String?, _ b: String?, _ n: String) { if a != b { failed += 1; print("FEHLER \(n): \(String(describing: a)) statt \(String(describing: b))") } }
 var ts = TypingSession(); ts.typed("ich"); ts.read("Altes Zitat. ich"); ts.typed(" komme"); same(ts.text, "ich komme", "Tippen hinter Vorhandenem")
@@ -166,6 +180,20 @@ same(Corrector.sentences("Hallo Tom.  Wie geht's?\nGut").map { "\($0.0)@\($0.1.l
 same("\(Corrector.distance("schiken", "schicken"))\(Corrector.distance("adn", "and"))", "11", "Abstand")
 if !(Corrector.typoCost("vergesen", "vergessen") < Corrector.typoCost("vergesen", "vergehen")) || !(Corrector.typoCost("Konten", "Könten") < 1) { failed += 1; print("FEHLER typoCost") }
 assert(Joiner.nextChunk(of: " Zeit hast") == " Zeit" && Joiner.nextChunk(of: "eldung und") == "eldung")
+// Bildschirm als Kontext: nah an der Marke zuerst, Lesereihenfolge, ohne Feld, Menü und Heikles.
+do {
+    func l(_ t: String, _ x: CGFloat, _ y: CGFloat) -> ScreenLine { ScreenLine(text: t, rect: CGRect(x: x, y: y, width: 300, height: 16)) }
+    let caret = CGRect(x: 120, y: 600, width: 1, height: 16)
+    let field = CGRect(x: 100, y: 560, width: 600, height: 120)
+    let lines = [l("Datei Bearbeiten Darstellung", 0, 2), l("Senden", 100, 520), l("Hallo Basti, wann kommst du morgen an?", 100, 400),
+                 l("Ich bin gerade im Zug", 100, 590), l("Viele Grüße  Anna", 100, 420), l("Mein Passwort ist geheim123", 100, 440),
+                 l("Werbung ganz unten am Rand", 900, 1100), l("Viele Grüße Anna", 500, 700), l("Lieber Herr Weber, danke", 100, 300)]
+    let got = ScreenText.digest(lines, near: caret, skip: [field, CGRect(x: 0, y: 0, width: 1500, height: 24)], written: "Lieber Herr Weber, danke für", budget: 70)
+    same(got, "Hallo Basti, wann kommst du morgen an?\nViele Grüße Anna", "Bildschirm")
+    same(ScreenText.digest([], near: caret), "", "Bildschirm leer")
+    same(Completion.head(about: "Basti", screen: "Mail", memory: ""), "Basti\n\nMail\n\n", "Kopf")
+    same(Completion.head(about: "", screen: "", memory: "Notiz"), "Notiz\n\n", "Kopf ohne Bildschirm")
+}
 print(failed == 0 ? "Textlogik: alle Prüfungen bestanden" : "Textlogik: \(failed) fehlgeschlagen")
 
 // Nur Textlogik, ohne Modell (für die automatische Prüfung).

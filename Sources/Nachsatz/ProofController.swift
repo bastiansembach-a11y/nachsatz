@@ -41,7 +41,7 @@ final class ProofController {
 
     func schedule(after ms: Int) {
         task?.cancel()
-        guard Prefs.shared.enabled, Prefs.shared.spelling else { return hide() }
+        guard Prefs.shared.enabled, !Prefs.shared.paused, Prefs.shared.spelling else { return hide() }
         task = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(ms))
             if !Task.isCancelled { await self?.check() }

@@ -15,6 +15,7 @@ final class Controller {
     private var idle: Task<Void, Never>?
     private var languageByApp: [String: String] = [:]
     let overlay = Overlay()
+    let screen = ScreenWatch()
     let tap = KeyTap()
     private let axQueue = DispatchQueue(label: "nachsatz.ax", qos: .userInteractive)
     /// Eigene Schlange, damit die Fehlersuche Vorschläge nicht aufhält.
@@ -26,6 +27,8 @@ final class Controller {
     private var again = false
     /// Bisheriger ganzer Vorschlag, solange er angezeigt und noch verlängert wird.
     private var streamFull: String?
+    /// Vom gerade gezeigten Vorschlag wurde schon etwas übernommen (für die Trefferquote).
+    private var usedShown = false
     private var epoch = 0
     private var lastKey = Date.distantPast
     /// Nur im Speicher: seit dem letzten Klick oder Feldwechsel Getipptes, für Apps ohne lesbares Feld.
@@ -63,7 +66,7 @@ final class Controller {
         }
         tap.onScroll = { [weak self] in self?.clear(); self?.proof.hide(); self?.proof.schedule(after: 350) }
         tap.onMouse = { [weak self] type, e in
-            guard let self, Prefs.shared.enabled, Prefs.shared.spelling else { return false }
+            guard let self, Prefs.shared.enabled, !Prefs.shared.paused, Prefs.shared.spelling else { return false }
             switch type {
             case .leftMouseDown: return self.proof.mouseDown(e)
             case .leftMouseDragged: return self.proof.mouseDragged(e)
@@ -86,6 +89,17 @@ final class Controller {
         }
     }
 
+    /// Ganz aus. Die Tastatur hört der Aufrufer ab. Hier wird alles verworfen, was noch nicht im
+    /// Gedächtnis steht, damit beim Ausschalten mitten im Satz nichts davon gemerkt wird.
+    func pause() {
+        clear(); proof.hide()
+        idle?.cancel(); idle = nil
+        typing = TypingSession(); typingPID = 0; typingApp = ""
+        raw = ""; blind = false; blindSpot = nil; lastExact = nil; click = nil; unreadable = []
+        screen.forget()
+        Task { [llama] in await llama.stop() }
+    }
+
     func start() -> Bool {
         guard tap.start() else { return false }
         // Apps, die schon vor der Freigabe liefen, wurden noch nie geweckt.
@@ -97,21 +111,22 @@ final class Controller {
     private func warm(_ c: FieldContext) {
         guard Prefs.shared.model == "gemma", Llama.problem == nil, worker != nil else { return }
         let field = "\(c.pid)-\(fieldCounter)", app = frontApp?.bundleIdentifier ?? ""
+        let seen = screen.context(for: c) // stößt nach einem Klick ins Feld auch eine frische Aufnahme an
         Task { [llama] in
             let mine = await MemoryHub.shared.personal(for: c.before, field: field, app: app)
-            await llama.warm(c.before, about: Prefs.shared.about, memory: mine.notes)
+            await llama.warm(c.before, about: Prefs.shared.about, screen: seen, memory: mine.notes)
         }
     }
 
     private func wake(_ pid: pid_t?, force: Bool = false) {
-        guard let pid, pid != getpid(), let app = NSRunningApplication(processIdentifier: pid),
+        guard !Prefs.shared.paused, let pid, pid != getpid(), let app = NSRunningApplication(processIdentifier: pid),
               app.bundleIdentifier?.hasPrefix("com.apple.") != true, !Prefs.shared.isExcluded(app.bundleIdentifier) else { return }
         let url = app.bundleURL
         axQueue.async { AXReader.wake(pid: pid, bundle: url, force: force) }
     }
 
     private func probe() {
-        guard let app = frontApp, !Prefs.shared.isExcluded(app.bundleIdentifier) else { return }
+        guard !Prefs.shared.paused, let app = frontApp, !Prefs.shared.isExcluded(app.bundleIdentifier) else { return }
         let pid = app.processIdentifier, id = app.bundleIdentifier ?? "?", hint = AXReader.Hint(click: click, typed: raw)
         axQueue.async { [log] in
             let s = AXReader.probe(frontPID: pid, hint: hint)
@@ -129,7 +144,7 @@ final class Controller {
 
     /// Server nur laufen lassen, wenn er gebraucht wird.
     func syncModel() {
-        let want = Prefs.shared.enabled && Prefs.shared.model == "gemma" && tap.running
+        let want = Prefs.shared.enabled && !Prefs.shared.paused && Prefs.shared.model == "gemma" && tap.running
         Task { if want { await llama.start() } else { await llama.stop() } }
     }
 
@@ -179,7 +194,7 @@ final class Controller {
 
     private func key(_ e: CGEvent) -> Bool {
         let prefs = Prefs.shared
-        guard prefs.enabled, !IsSecureEventInputEnabled(), let app = frontApp, !prefs.isExcluded(app.bundleIdentifier) else {
+        guard prefs.enabled, !prefs.paused, !IsSecureEventInputEnabled(), let app = frontApp, !prefs.isExcluded(app.bundleIdentifier) else {
             clear(); proof.hide(); raw = ""
             if IsSecureEventInputEnabled() { typing = TypingSession() } else { commitTyping() }
             return false
@@ -241,6 +256,7 @@ final class Controller {
         typing.typed(piece)
         raw = String((raw + piece).suffix(1200))
         Stats.shared.didAccept(piece)
+        if !usedShown { usedShown = true; Stats.shared.didUse() }
         epoch += 1
         KeyTap.type(piece)
         if remaining.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -379,7 +395,7 @@ final class Controller {
     }
 
     private func suggest(onlyMid: Bool) async {
-        guard Prefs.shared.enabled, !IsSecureEventInputEnabled(), !Prefs.shared.isExcluded(frontApp?.bundleIdentifier) else { return }
+        guard Prefs.shared.enabled, !Prefs.shared.paused, !IsSecureEventInputEnabled(), !Prefs.shared.isExcluded(frontApp?.bundleIdentifier) else { return }
         let front = frontApp?.processIdentifier
         guard let c = await readPatiently(onlyMid: onlyMid), !Task.isCancelled,
               !Prefs.shared.isExcluded(NSRunningApplication(processIdentifier: c.pid)?.bundleIdentifier) else { return }
@@ -441,6 +457,7 @@ final class Controller {
             mid = isMid
             overlay.show(left, at: now, bubble: isMid)
             Stats.shared.didShow(ms: Int(Date().timeIntervalSince(began) * 1000))
+            usedShown = false
             note(blind ? "Vorschlag gezeigt (nur Getipptes)" : "Vorschlag gezeigt", detail: detail + " erstes=\(Int(Date().timeIntervalSince(began) * 1000))ms sichtbar=\(overlay.isVisible)")
             return true
         }
@@ -461,11 +478,12 @@ final class Controller {
         let detected = Engine.detect(text)
         if let detected { languageByApp[app] = detected }
         let lang = detected ?? languageByApp[app] ?? prefs.language
+        let seen = screen.context(for: c)
 
         if prefs.model == "gemma", Llama.problem == nil {
             do {
                 let mine = await MemoryHub.shared.personal(for: text, field: "\(c.pid)-\(fieldCounter)", app: typingApp)
-                let s = try await llama.complete(text, about: prefs.about, memory: mine.notes, prefer: mine.prefer, maxWords: prefs.maxWords, onPartial: onPartial)
+                let s = try await llama.complete(text, about: prefs.about, screen: seen, memory: mine.notes, prefer: mine.prefer, maxWords: prefs.maxWords, onPartial: onPartial)
                 return Task.isCancelled ? nil : s
             } catch {
                 if Task.isCancelled { return nil }
@@ -473,7 +491,7 @@ final class Controller {
             }
         }
         guard Engine.status == nil,
-              let raw = try? await engine.predict(text: text, language: lang, about: prefs.about, maxWords: prefs.maxWords),
+              let raw = try? await engine.predict(text: text, language: lang, about: prefs.about, screen: seen, maxWords: prefs.maxWords),
               !Task.isCancelled else { return nil }
         if let s = Joiner.join(text: text, raw: raw, maxWords: prefs.maxWords, isWord: { Self.isWord($0, lang) }) { return s }
         return Self.completeWord(text, lang)

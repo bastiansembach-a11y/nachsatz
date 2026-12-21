@@ -60,6 +60,8 @@ let showcase = [
 let args = CommandLine.arguments
 let mode = args.count > 1 ? args[1] : "apple"
 let fresh = args.contains("neu")
+// schwelle=0 schaltet die Sicherheitsschwelle aus (Verhalten wie vorher)
+let sure = args.first { $0.hasPrefix("schwelle=") }.flatMap { Double($0.dropFirst(9)) } ?? Completion.sure
 let engine = Engine()
 let sc = NSSpellChecker.shared
 func isWord(_ w: String, _ l: String) -> Bool {
@@ -67,18 +69,20 @@ func isWord(_ w: String, _ l: String) -> Bool {
 }
 
 let client = Llama()
-if mode == "llama" { print("Gemma bereit:", await client.waitReady(seconds: 40)) }
+if mode == "llama" { print("Gemma bereit:", await client.waitReady(seconds: 40), "Schwelle:", sure) }
 
 func predict(_ text: String, _ lang: String) async -> (String?, Double) {
     let t0 = Date()
     if mode == "llama" {
-        let r = try? await client.complete(text, about: "", maxWords: 7)
+        let r = try? await client.complete(text, about: "", maxWords: 7, sure: sure)
         return (r ?? nil, Date().timeIntervalSince(t0))
     }
     let raw = (try? await engine.predict(text: text, language: lang, about: "", maxWords: 7)) ?? ""
     let dt = Date().timeIntervalSince(t0)
     return (Joiner.join(text: text, raw: raw, maxWords: 7, isWord: { isWord($0, lang) }), dt)
 }
+
+func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "'" } }
 
 func firstWord(_ s: String) -> String {
     let t = s.drop { $0.isWhitespace }
@@ -247,6 +251,8 @@ if args.contains("strom") {
 var times: [Double] = []
 for (lang, list) in fresh ? [("de", germanNew), ("en", englishNew)] : [("de", german), ("en", english)] {
     var hit = [0, 0], n = [0, 0], none = 0
+    // Ganzer Vorschlag: jedes gezeigte Wort stimmt mit dem weiteren Satz überein.
+    var shown = [0, 0], whole = [0, 0], shownWords = [0, 0]
     for s in list {
         let words = s.split(separator: " ").map(String.init)
         for i in 3..<words.count {
@@ -261,11 +267,20 @@ for (lang, list) in fresh ? [("de", germanNew), ("en", englishNew)] : [("de", ge
                 let (got, dt) = await predict(text, l)
                 times.append(dt); n[kind] += 1
                 if let g = got { if firstWord(g) == firstWord(want) { hit[kind] += 1 } } else { none += 1 }
+                if let g = got {
+                    let truth = ([want] + words[(i + 1)...]).map(norm), said = g.split(separator: " ").map { norm(String($0)) }
+                    shown[kind] += 1; shownWords[kind] += said.count
+                    if said.count <= truth.count, zip(said, truth).allSatisfy({ $0 == $1 && !$0.isEmpty }) { whole[kind] += 1 }
+                }
             }
         }
     }
     print(String(format: "%@ %@: nächstes Wort %d/%d (%.0f%%), mitten im Wort %d/%d (%.0f%%), ohne Vorschlag %d",
                  mode, lang, hit[0], n[0], 100 * Double(hit[0]) / Double(n[0]), hit[1], n[1], 100 * Double(hit[1]) / Double(max(1, n[1])), none))
+    for (k, name) in [(0, "Wortgrenze"), (1, "mitten im Wort")] where n[k] > 0 {
+        print(String(format: "   %@: gezeigt %d/%d (%.0f%%), davon ganz richtig %d (%.0f%%), Ø %.1f Wörter", name, shown[k], n[k], 100 * Double(shown[k]) / Double(n[k]),
+                     whole[k], 100 * Double(whole[k]) / Double(max(1, shown[k])), Double(shownWords[k]) / Double(max(1, shown[k]))))
+    }
 }
 let st = times.sorted()
 print(String(format: "%@ Zeit: Median %.2fs, 90%% unter %.2fs, n=%d", mode, st[st.count / 2], st[Int(Double(st.count) * 0.9)], st.count))
