@@ -59,7 +59,7 @@ Then grant access under **System Settings > Privacy & Security > Accessibility**
 - **Word counter** in the menu bar
 - **Per-app switch and diagnosis:** see why there was no suggestion
 
-<p><img src="docs/uebersicht-dunkel.png" width="49%" alt="Overview, dark"> <img src="docs/gedaechtnis-hell.png" width="49%" alt="Memory page"></p>
+<p align="center"><img src="docs/gedaechtnis-hell.png" width="720" alt="Memory page"></p>
 
 ## App support
 

@@ -4,6 +4,7 @@
 #   ./build.sh
 #   SIGN_ID="Apple Development: …" ./build.sh   sign with your own identity (keeps the Accessibility grant across rebuilds)
 #   BUNDLE_ID=local.nachsatz.dev ./build.sh     use another bundle identifier
+#   INSTALL_DIR=/Applications ./build.sh         move the app there afterwards, so only one copy exists
 set -e
 cd "${0:A:h}"
 BUNDLE_ID=${BUNDLE_ID:-local.nachsatz.app}
@@ -37,3 +38,16 @@ P
 plutil -lint -s "$APP/Contents/Info.plist"
 codesign --force --sign "$SIGN_ID" "$APP"
 echo "Built $PWD/$APP ($BUNDLE_ID, $VERSION)"
+
+if [[ -n $INSTALL_DIR ]]; then
+    DEST="$INSTALL_DIR/$APP"
+    RUNNING=$(pgrep -f "$DEST/Contents/MacOS/Nachsatz" || true)
+    if [[ -n $RUNNING ]]; then
+        osascript -e "tell application id \"$BUNDLE_ID\" to quit" 2>/dev/null || true
+        for i in {1..50}; do pgrep -f "$DEST/Contents/MacOS/Nachsatz" >/dev/null || break; sleep 0.1; done
+    fi
+    rm -rf "$DEST"
+    mv "$APP" "$DEST"
+    echo "Installed $DEST"
+    [[ -n $RUNNING ]] && open "$DEST"
+fi
