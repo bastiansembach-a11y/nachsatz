@@ -45,6 +45,8 @@ struct HomePage: View {
             }
         }
         BentoRow {
+            Tile(value: stats.hitRate, label: "Trefferquote", icon: "scope", suffix: " %", index: 6)
+                .help("Anteil der heute gezeigten Vorschläge, die du mit Tab übernommen hast")
             Tile(value: stats.chars, label: "Anschläge gespart", icon: "keyboard", index: 6)
             Tile(value: stats.fixes, label: "Fehler korrigiert", icon: "checkmark.seal", index: 7)
             Card("Sprachmodell", icon: "cpu", tint: Theme.sky, index: 8) {

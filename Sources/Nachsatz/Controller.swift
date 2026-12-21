@@ -27,6 +27,8 @@ final class Controller {
     private var again = false
     /// Bisheriger ganzer Vorschlag, solange er angezeigt und noch verlängert wird.
     private var streamFull: String?
+    /// Vom gerade gezeigten Vorschlag wurde schon etwas übernommen (für die Trefferquote).
+    private var usedShown = false
     private var epoch = 0
     private var lastKey = Date.distantPast
     /// Nur im Speicher: seit dem letzten Klick oder Feldwechsel Getipptes, für Apps ohne lesbares Feld.
@@ -254,6 +256,7 @@ final class Controller {
         typing.typed(piece)
         raw = String((raw + piece).suffix(1200))
         Stats.shared.didAccept(piece)
+        if !usedShown { usedShown = true; Stats.shared.didUse() }
         epoch += 1
         KeyTap.type(piece)
         if remaining.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -454,6 +457,7 @@ final class Controller {
             mid = isMid
             overlay.show(left, at: now, bubble: isMid)
             Stats.shared.didShow(ms: Int(Date().timeIntervalSince(began) * 1000))
+            usedShown = false
             note(blind ? "Vorschlag gezeigt (nur Getipptes)" : "Vorschlag gezeigt", detail: detail + " erstes=\(Int(Date().timeIntervalSince(began) * 1000))ms sichtbar=\(overlay.isVisible)")
             return true
         }

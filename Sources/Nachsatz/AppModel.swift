@@ -33,6 +33,8 @@ final class Stats: ObservableObject {
     static let shared = Stats()
     private let d = UserDefaults(suiteName: "local.nachsatz.settings") ?? .standard
     @Published private(set) var shown = 0
+    /// Gezeigte Vorschläge, von denen mindestens ein Wort übernommen wurde.
+    @Published private(set) var used = 0
     @Published private(set) var words = 0
     /// Alle je vervollständigten Wörter.
     @Published private(set) var total = 0
@@ -54,11 +56,12 @@ final class Stats: ObservableObject {
         let s = d.dictionary(forKey: "stats") ?? [:]
         let same = s["day"] as? String == today
         shown = same ? s["shown"] as? Int ?? 0 : 0
+        used = same ? s["used"] as? Int ?? 0 : 0
         words = same ? s["words"] as? Int ?? 0 : 0
         chars = same ? s["chars"] as? Int ?? 0 : 0
         fixes = same ? s["fixes"] as? Int ?? 0 : 0
     }
-    private func save() { d.set(["day": day, "shown": shown, "words": words, "chars": chars, "fixes": fixes, "total": total], forKey: "stats") }
+    private func save() { d.set(["day": day, "shown": shown, "used": used, "words": words, "chars": chars, "fixes": fixes, "total": total], forKey: "stats") }
 
     func didShow(ms: Int) { roll(); shown += 1; firstMs = firstMs.map { ($0 * 3 + ms) / 4 } ?? ms; save() }
     func didAccept(_ piece: String) {
@@ -66,8 +69,11 @@ final class Stats: ObservableObject {
         let w = piece.split(whereSeparator: \.isWhitespace).count
         words += w; total += w; chars += piece.count; save()
     }
+    func didUse() { roll(); used += 1; save() }
+    /// Anteil der gezeigten Vorschläge, die übernommen wurden, in Prozent. Erst ab ein paar Vorschlägen aussagekräftig.
+    var hitRate: Int? { shown >= 5 ? min(100, used * 100 / shown) : nil }
     func didFix() { roll(); fixes += 1; save() }
-    func demo() { shown = 128; words = 342; total = 12_480; chars = 1870; fixes = 17; firstMs = 140 }
+    func demo() { shown = 128; used = 94; words = 342; total = 12_480; chars = 1870; fixes = 17; firstMs = 140 }
 }
 
 @MainActor
