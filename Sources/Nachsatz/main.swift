@@ -15,7 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let log = Logger(subsystem: "local.nachsatz.read", category: "status")
     private var lastStatus = ""
     private var lastWant = ""
-    private var lastOn: Bool?
+    private var lastIcon: String?
+    private var lastPaused = false
     private var lastCount: String?
     private var watch: Set<AnyCancellable> = []
     private var modelProblem: String? {
@@ -65,9 +66,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { Stats.shared.roll() }
         }
         model.controller = controller
+        controller.onActivate = { [weak self] in self?.check() }
         Stats.shared.objectWillChange.merge(with: Prefs.shared.objectWillChange)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.showCount() } }
+            .store(in: &watch)
+        // Ganz aus oder wieder an: sofort umsetzen, nicht erst beim nächsten Takt.
+        Prefs.shared.$paused.dropFirst().removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
             .store(in: &watch)
         showCount()
         check()
@@ -94,20 +101,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func check() {
-        if AXIsProcessTrusted() {
+        let paused = Prefs.shared.paused, trusted = AXIsProcessTrusted(), resting = controller.pausedHere
+        // Ganz aus: kein Abhören von Tasten und Klicks, also auch kein Lesen von Feldern.
+        if trusted, !paused, !resting {
             if !controller.tap.running { _ = controller.start() }
         } else if controller.tap.running {
             controller.tap.stop(); controller.clear(); controller.proof.hide()
         }
+        if paused != lastPaused {
+            lastPaused = paused
+            if paused { controller.pause() }
+        }
+        // In den Systemeinstellungen ruht nur der Abgriff, das Modell bleibt geladen. Ganz aus beendet beides.
+        let running = !paused && (controller.tap.running || (trusted && resting))
         // Nur Zustände, nie getippter Text.
-        let status = "trusted=\(AXIsProcessTrusted()) tap=\(controller.tap.running) model=\(Prefs.shared.model) \(modelProblem ?? "ok")"
+        let status = "trusted=\(trusted) tap=\(controller.tap.running) paused=\(paused) resting=\(resting) model=\(Prefs.shared.model) \(modelProblem ?? "ok")"
         if status != lastStatus { lastStatus = status; log.notice("\(status, privacy: .public)") }
-        let want = "\(Prefs.shared.enabled)\(Prefs.shared.model)\(controller.tap.running)"
-        if want != lastWant { lastWant = want; controller.syncModel() }
-        let on = controller.tap.running && Prefs.shared.enabled && modelProblem == nil
-        if on != lastOn { // nur bei Änderung neu zeichnen
-            lastOn = on
-            item.button?.image = NSImage(systemSymbolName: on ? "text.append" : "text.badge.xmark", accessibilityDescription: "Nachsatz")
+        let want = "\(Prefs.shared.enabled)\(paused)\(Prefs.shared.model)\(running)"
+        if want != lastWant { lastWant = want; controller.syncModel(running: running) }
+        let on = running && Prefs.shared.enabled && modelProblem == nil
+        let icon = paused ? "pause.circle" : (on ? "text.append" : "text.badge.xmark")
+        if icon != lastIcon { // nur bei Änderung neu zeichnen
+            lastIcon = icon
+            item.button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: paused ? "Nachsatz, ganz aus" : "Nachsatz")
         }
     }
 
@@ -118,6 +134,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             i.target = self; i.isEnabled = enabled
             if let on { i.state = on ? .on : .off }
             menu.addItem(i)
+        }
+        if Prefs.shared.paused {
+            // Ganz aus: nur das Nötigste, damit klar ist, dass nichts gelesen wird.
+            add("Nachsatz ist ganz aus", nil, enabled: false)
+            add("Liest nichts und ergänzt nichts", nil, enabled: false)
+            add("Nachsatz einschalten", #selector(togglePaused))
+            menu.addItem(.separator())
+            add("Nachsatz öffnen …", #selector(openMain))
+            add("Einstellungen …", #selector(openSettings))
+            add("Nachsatz beenden", #selector(quit))
+            return
         }
         if !AXIsProcessTrusted() { add("Bedienungshilfen erlauben …", #selector(openAccess)) }
         if Prefs.shared.model == "gemma", let s = Llama.problem { add(s + ", nutze Apples Modell", nil, enabled: false) }
@@ -131,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Vervollständigt: heute \(Stats.shared.words.formatted()), insgesamt \(Stats.shared.total.formatted()) Wörter", nil, enabled: false)
         add("Nachsatz öffnen …", #selector(openMain))
         menu.addItem(.separator())
+        add("Ganz ausschalten", #selector(togglePaused))
         add("Vorschläge aktiv", #selector(toggle), on: Prefs.shared.enabled)
         if let app = controller.frontApp, let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier {
             add("In \(app.localizedName ?? id) aktiv", #selector(toggleApp), on: !Prefs.shared.isExcluded(id))
@@ -150,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggle() { Prefs.shared.enabled.toggle(); controller.clear(); check() }
+    @objc private func togglePaused() { Prefs.shared.paused.toggle(); check() }
     @objc private func toggleApp() {
         if let id = controller.frontApp?.bundleIdentifier { Prefs.shared.toggleExcluded(id); controller.clear() }
     }

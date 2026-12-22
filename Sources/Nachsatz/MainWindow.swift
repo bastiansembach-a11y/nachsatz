@@ -11,12 +11,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
     init(model: AppModel) { self.model = model }
 
     static func make(_ model: AppModel) -> NSWindow {
-        let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 920, height: 660),
+        let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "Nachsatz"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
         w.isReleasedWhenClosed = false
+        w.appearance = NSAppearance(named: .aqua) // das Bento-Layout ist bewusst immer hell
         // Leere Symbolleiste rückt die Fensterknöpfe in die Seitenleiste.
         w.toolbar = NSToolbar()
         w.toolbarStyle = .unified
@@ -25,7 +26,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let host = NSHostingView(rootView: MainView(model: model))
         host.sizingOptions = [.minSize]
         w.contentView = host
-        w.minSize = CGSize(width: 800, height: 560)
+        w.minSize = CGSize(width: 880, height: 600)
         return w
     }
 
@@ -140,8 +141,7 @@ enum Shots {
         let w = MainWindow.make(m)
         w.center(); w.makeKeyAndOrderFront(nil); app.activate()
         Task {
-            for mode in ["hell", "dunkel"] {
-                w.appearance = NSAppearance(named: mode == "hell" ? .aqua : .darkAqua)
+            for mode in ["hell"] {
                 for p in Page.allCases {
                     m.page = p
                     try? await Task.sleep(for: .milliseconds(p == .home ? 2600 : 1300))
