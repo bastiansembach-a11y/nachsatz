@@ -66,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { Stats.shared.roll() }
         }
         model.controller = controller
+        controller.onActivate = { [weak self] in self?.check() }
         Stats.shared.objectWillChange.merge(with: Prefs.shared.objectWillChange)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.showCount() } }
@@ -100,9 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func check() {
-        let paused = Prefs.shared.paused
+        let paused = Prefs.shared.paused, trusted = AXIsProcessTrusted(), resting = controller.pausedHere
         // Ganz aus: kein Abhören von Tasten und Klicks, also auch kein Lesen von Feldern.
-        if AXIsProcessTrusted(), !paused {
+        if trusted, !paused, !resting {
             if !controller.tap.running { _ = controller.start() }
         } else if controller.tap.running {
             controller.tap.stop(); controller.clear(); controller.proof.hide()
@@ -111,12 +112,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lastPaused = paused
             if paused { controller.pause() }
         }
+        // In den Systemeinstellungen ruht nur der Abgriff, das Modell bleibt geladen. Ganz aus beendet beides.
+        let running = !paused && (controller.tap.running || (trusted && resting))
         // Nur Zustände, nie getippter Text.
-        let status = "trusted=\(AXIsProcessTrusted()) tap=\(controller.tap.running) paused=\(paused) model=\(Prefs.shared.model) \(modelProblem ?? "ok")"
+        let status = "trusted=\(trusted) tap=\(controller.tap.running) paused=\(paused) resting=\(resting) model=\(Prefs.shared.model) \(modelProblem ?? "ok")"
         if status != lastStatus { lastStatus = status; log.notice("\(status, privacy: .public)") }
-        let want = "\(Prefs.shared.enabled)\(paused)\(Prefs.shared.model)\(controller.tap.running)"
-        if want != lastWant { lastWant = want; controller.syncModel() }
-        let on = controller.tap.running && Prefs.shared.enabled && modelProblem == nil
+        let want = "\(Prefs.shared.enabled)\(paused)\(Prefs.shared.model)\(running)"
+        if want != lastWant { lastWant = want; controller.syncModel(running: running) }
+        let on = running && Prefs.shared.enabled && modelProblem == nil
         let icon = paused ? "pause.circle" : (on ? "text.append" : "text.badge.xmark")
         if icon != lastIcon { // nur bei Änderung neu zeichnen
             lastIcon = icon

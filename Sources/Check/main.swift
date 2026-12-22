@@ -78,20 +78,6 @@ fin("I really ", " appreciate it. I will", "appreciate it.")
 fin("Lieferung kommt ", " am 14. Dezember an", "am 14. Dezember an")
 fin("Ich frage ", " Dr. Lind heute", "Dr. Lind heute")
 
-// Sicherheitsschwelle: Bausteine mit Wahrscheinlichkeit, Ergebnis ist die sichere Ausgabe
-func conf(_ t: String, _ toks: [(String, Double)], _ want: String?) {
-    let f = Completion.plan(t)?.forced ?? ""
-    same(Completion.confident(toks.map { Completion.Token(Array($0.0.utf8), $0.1) }, forced: f, sure: 0.35), want, "Schwelle \(t.debugDescription)")
-}
-conf("Hallo ", [(" Frau", 0.9), (" Berger", 0.8), (",", 0.2)], " Frau Berger") // Komma unsicher: Wörter bleiben
-conf("Hallo ", [(" Frau", 0.9), (" Ber", 0.8), ("ger", 0.3)], " Frau")            // Wortteil unsicher: ganzes Wort weg
-conf("Hallo ", [(" Frau", 0.2), (" Berger", 0.9)], "")                            // schon das erste Wort unsicher
-conf("Hallo ", [(" Frau", 0.9), (" Berger", 0.9)], nil)                           // alles sicher
-conf("Rückm", [("Rück", 0.01), ("meldung", 0.05), (" und", 0.9), (" danke", 0.3)], "Rückmeldung und") // Wortende zählt nicht
-conf("Ihre Rückm", [(" Rück", 0.01), ("meldung", 0.05), (" und", 0.2)], " Rückmeldung")
-conf("Grüße an ", [(" Jü", 0.9), ("rgen", 0.9), (" und", 0.3)], " Jürgen")
-if Completion.confident([Completion.Token(Array(" Frau".utf8), 0.01)], forced: " ", sure: 0) != nil { failed += 1; print("FEHLER Schwelle 0 muss aus sein") }
-
 // Tipp-Erkennung
 func same(_ a: String?, _ b: String?, _ n: String) { if a != b { failed += 1; print("FEHLER \(n): \(String(describing: a)) statt \(String(describing: b))") } }
 var ts = TypingSession(); ts.typed("ich"); ts.read("Altes Zitat. ich"); ts.typed(" komme"); same(ts.text, "ich komme", "Tippen hinter Vorhandenem")
@@ -194,6 +180,74 @@ do {
     same(Completion.head(about: "Basti", screen: "Mail", memory: ""), "Basti\n\nMail\n\n", "Kopf")
     same(Completion.head(about: "", screen: "", memory: "Notiz"), "Notiz\n\n", "Kopf ohne Bildschirm")
 }
+
+// Sicherheit je Wort
+func near(_ a: [Double]?, _ b: [Double], _ n: String) {
+    guard let a, a.count == b.count, zip(a, b).allSatisfy({ abs($0 - $1) < 0.001 }) else { failed += 1; print("FEHLER Sicherheit \(n): \(String(describing: a)) statt \(b)"); return }
+}
+func tok(_ id: Int, _ s: String, _ p: Double, _ top: [(Int, String, Double)] = []) -> TokenProb {
+    TokenProb(id: id, bytes: Array(s.utf8), logprob: log(p), top: top.map { .init(id: $0.0, bytes: Array($0.1.utf8), logprob: log($0.2)) })
+}
+// Wortgrenze: Das erzwungene Leerzeichen schließt Tokens ohne Leerzeichen aus.
+let zt = [tok(1, " Zeit", 0.5, [(1, " Zeit", 0.5), (2, "Zeit", 0.3), (3, " Lust", 0.1)]), tok(4, " hast", 0.8)]
+near(Confidence.wordProbs(output: " Zeit hast", forced: " ", suggestion: "Zeit hast", tokens: zt), [0.5 / 0.6, 0.5 / 0.6 * 0.8], "Wortgrenze")
+// Mitten im Wort: Tokens, die ganz im Getippten liegen, zählen nicht, das angebrochene nur unter passenden.
+let rt = [tok(10, " Rück", 0.02, [(11, " Antwort", 0.5), (10, " Rück", 0.02)]),
+          tok(12, "meldung", 0.6, [(12, "meldung", 0.6), (13, "mel", 0.1), (14, "x", 0.2)]), tok(15, " und", 0.5)]
+near(Confidence.wordProbs(output: " Rückmeldung und", forced: " Rückm", suggestion: "eldung und", tokens: rt), [0.6 / 0.7, 0.6 / 0.7 * 0.5], "mitten im Wort")
+// Bevorzugung verschiebt die Wahrscheinlichkeit
+let e2: Double = exp(2.0)
+let biased: Double = 0.1 * e2 / (1 + 0.1 * (e2 - 1))
+near(Confidence.wordProbs(output: " Moin", forced: "", suggestion: " Moin", tokens: [tok(5, " Moin", 0.1, [(5, " Moin", 0.1)])], biases: [5: 2]),
+     [biased], "Bevorzugung")
+same("\(Confidence.wordProbs(output: " Zeit hast", forced: " ", suggestion: "Zeit hast", tokens: [tok(1, " Zeit", 0.5)]) == nil)", "true", "Tokens zu kurz")
+same("\(Confidence.wordProbs(output: " Zeit hast", forced: " ", suggestion: "Zeit hast", tokens: [tok(1, " Zeug", 0.5), tok(4, " hast", 0.8)]) == nil)", "true", "Tokens passen nicht")
+same("\(Confidence.wordProbs(output: " Zeit", forced: " ", suggestion: "Lust", tokens: zt) == nil)", "true", "Vorschlag passt nicht")
+let parsed = Confidence.tokens(try! JSONSerialization.jsonObject(with: Data(#"[{"id":7,"token":" Zeit","bytes":[32,90,101,105,116],"logprob":-0.5,"top_logprobs":[{"id":7,"token":" Zeit","bytes":[32,90,101,105,116],"logprob":-0.5},{"id":8,"token":" Lust","logprob":-2}]}]"#.utf8)))
+same(parsed.map { "\($0[0].id) \(String(decoding: $0[0].bytes, as: UTF8.self)) \($0[0].logprob) \($0[0].top.count) \(String(decoding: $0[0].top[1].bytes, as: UTF8.self))" }, "7  Zeit -0.5 2  Lust", "Antwort lesen")
+same("\(Confidence.tokens([["content": "x", "probs": []]]) == nil)", "true", "altes Format")
+let sc3 = Scored(text: "Zeit hast du", sure: [0.8, 0.5, 0.2])
+same(Confidence.cut(sc3, Caution(total: 0.3), mid: false), "Zeit hast", "kürzen gesamt")
+same(Confidence.cut(sc3, Caution(total: 0.6), mid: false), "Zeit", "erstes Wort zählt nur für first")
+same(Confidence.cut(sc3, Caution(total: 0.2), mid: false), "Zeit hast du", "gesamt reicht")
+same(Confidence.cut(sc3, Caution(first: 0.9), mid: false), nil, "erstes Wort zu unsicher")
+same(Confidence.cut(sc3, Caution(first: 0.9, firstMid: 0.5), mid: true), "Zeit hast du", "mitten im Wort lockerer")
+same(Confidence.cut(sc3, .off, mid: false), "Zeit hast du", "Vorsicht aus")
+same(Confidence.cut(Scored(text: "Zeit hast", sure: nil), Caution(first: 0.9), mid: false), "Zeit hast", "ohne Angaben")
+same(Confidence.cut(Scored(text: " und – bald", sure: [0.9, 0.8, 0.1]), Caution(total: 0.3), mid: false), " und", "Rest sauber")
+same("\(Confidence.isMid("Rückm")) \(Confidence.isMid("Rück ")) \(Confidence.isMid("Hallo,")) \(Confidence.isMid(""))", "true false false false", "mitten im Wort?")
+for l in Confidence.levels.dropFirst() {
+    let a = Confidence.caution(level: l - 1), b = Confidence.caution(level: l)
+    if !(b.first >= a.first && b.firstMid >= a.firstMid && b.total >= a.total) { failed += 1; print("FEHLER Stufe \(l) lockerer als \(l - 1)") }
+}
+
+// Rahmen
+same(Frame.kind(bundle: "com.apple.mail", title: "x").rawValue, "mail", "Art Mail")
+same(Frame.kind(bundle: "com.google.Chrome", title: "Posteingang (3) - Gmail").rawValue, "mail", "Art Gmail im Browser")
+same(Frame.kind(bundle: "com.google.Chrome", title: "WhatsApp").rawValue, "chat", "Art WhatsApp im Browser")
+same(Frame.kind(bundle: "com.google.Chrome", title: "Wikipedia").rawValue, "other", "Art Browser sonst")
+same(Frame.usableTitle(bundle: "com.microsoft.Word", title: "Hausarbeit Digitalisierung.docx"), "Hausarbeit Digitalisierung", "Titel ohne Endung")
+same(Frame.usableTitle(bundle: "com.tinyspeck.slackmacgap", title: "general (Channel) - Acme - Slack"), "general (Channel)", "Titel erster Teil")
+same(Frame.usableTitle(bundle: "net.whatsapp.WhatsApp", title: "WhatsApp"), nil, "Titel nichtssagend")
+same(Frame.usableTitle(bundle: "com.google.Chrome", title: "Re: Angebot - Gmail"), nil, "Browsertitel nie")
+same(Frame.header(bundle: "com.apple.mail", title: "Angebot Renovierung", lang: "de", mode: .title), "Betreff: Angebot Renovierung\n\n", "Kopf Mail")
+same(Frame.header(bundle: "com.apple.mail", title: "Neue E-Mail", lang: "en", mode: .title), "New email\n\n", "Kopf Mail ohne Betreff")
+same(Frame.header(bundle: "com.apple.mail", title: "Angebot", lang: "de", mode: .kind), "Neue E-Mail\n\n", "Kopf nur Art")
+same(Frame.header(bundle: "com.apple.MobileSMS", title: "Leon", lang: "de", mode: .title), "Chat mit Leon\n\n", "Kopf Chat")
+same(Frame.header(bundle: "com.microsoft.Word", title: "Thesis.docx", lang: "en", mode: .title), "Thesis\n\n", "Kopf Dokument")
+same(Frame.header(bundle: "com.apple.Terminal", title: "zsh", lang: "de", mode: .title), "", "Kopf unbekannte App")
+same(Frame.header(bundle: "com.apple.mail", title: "Angebot", lang: "de", mode: .off), "", "Kopf aus")
+
+// Messung
+let hc = Hits.cuts("eins zwei drei vier fünf sechsten")
+same(hc.map { "\($0.text)|\($0.want)|\($0.mid)" }.joined(separator: " / "), "eins zwei drei |vier fünf sechsten|false / eins zwei drei vier |fünf sechsten|false / eins zwei drei vier fünf |sechsten|false / eins zwei drei vier fünf sech|sten|true", "Schnitte")
+same("\(Hits.cuts("a b c d e f g h", step: 3).count)", "2", "Schnitte jede dritte")
+same(Hits.cuts("Hallo Frau Weber,\n\nvielen Dank für").map(\.want).joined(separator: "|"), "vielen Dank für|len Dank für|Dank für|für", "Schnitte über Zeilen")
+let hm = Hits.match("Zeit hast du", want: "Zeit hast, oder?")
+same("\(hm.words) \(hm.chars)", "2 9", "Treffer zählen")
+same("\(Hits.match("eldung und", want: "eldung, danke").words)", "1", "Treffer mitten im Wort")
+let ht = Hits.tally([(Scored(text: "Zeit hast", sure: [0.9, 0.2]), hc[0]), (Scored(text: "vier fünf", sure: [0.9, 0.8]), hc[0]), (nil, hc[0])], caution: Caution(total: 0.5))
+same("\(ht.cases) \(ht.shown) \(ht.right) \(ht.words) \(ht.saved) \(ht.shownWords) \(ht.extra)", "3 2 1 2 7 3 1", "Auswertung")
 print(failed == 0 ? "Textlogik: alle Prüfungen bestanden" : "Textlogik: \(failed) fehlgeschlagen")
 
 // Nur Textlogik, ohne Modell (für die automatische Prüfung).

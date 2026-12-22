@@ -288,6 +288,10 @@ struct SuggestPage: View {
             Row("Anzeige") { Choice(value: $prefs.inlineText, options: [(true, "Grau im Text"), (false, "Blase darunter")]) }
             Hairline()
             Row("Länge", note: "Kurz ist am schnellsten fertig.") { Choice(value: $prefs.maxWords, options: [(4, "Kurz"), (7, "Mittel"), (12, "Lang")]) }
+            Hairline()
+            Row("Vorsicht", note: "Zeigt nur, was das Modell für wahrscheinlich hält. Vorsichtiger heißt seltener, aber öfter richtig.") {
+                Choice(value: $prefs.caution, options: [(0, "Aus"), (1, "Leicht"), (2, "Mittel"), (3, "Stark")])
+            }
         }
         BentoRow {
             Card("Tasten", icon: "keyboard", tint: Theme.peach, index: 2) {
@@ -311,6 +315,8 @@ struct SuggestPage: View {
             Row("Mitten im Satz ergänzen", note: "Wenn du mit der Schreibmarke in einen Satz gehst.") { Switch(on: $prefs.midFill) }
             Hairline()
             Row("Auch ohne lesbares Textfeld", note: "Für Apps wie Claude. Der Vorschlag steht über der angeklickten Stelle und kennt nur das gerade Getippte.") { Switch(on: $prefs.blind) }
+            Hairline()
+            Row("Fenstertitel nutzen", note: "Etwa den Betreff einer Mail, damit Gemma weiß, worum es geht. Bleibt auf dem Mac und wird nie gespeichert.") { Switch(on: $prefs.useTitle) }
             Hairline()
             Row("Bildschirm als Kontext", note: "Liest beim Schreiben höchstens alle \(Int(ScreenWatch.interval)) Sekunden den sichtbaren Text, damit Vorschläge zur Mail oder zum Chat daneben passen. Nur im Arbeitsspeicher, ausgeschlossene Apps bleiben unsichtbar.") {
                 Switch(on: Binding(get: { prefs.screen }, set: { on in

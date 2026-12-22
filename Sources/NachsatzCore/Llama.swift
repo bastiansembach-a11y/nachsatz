@@ -88,12 +88,27 @@ public actor Llama {
     }
 
     /// Fortsetzung von `text`, bereits passend zum Anhängen. nil = kein Vorschlag.
-    public func complete(_ text: String, about: String, screen: String = "", memory: String = "", prefer: [(word: String, bias: Double)] = [],
-                         maxWords: Int, sure: Double = Completion.sure, onPartial: Partial? = nil) async throws -> String? {
+    /// `caution`: wie sicher das Modell sein muss, damit etwas gezeigt wird.
+    public func complete(_ text: String, about: String, screen: String = "", memory: String = "", frame: String = "", prefer: [(word: String, bias: Double)] = [], maxWords: Int,
+                         caution: Caution = .off, onPartial: Partial? = nil) async throws -> String? {
+        guard let s = try await scored(text, about: about, screen: screen, memory: memory, frame: frame, prefer: prefer, maxWords: maxWords,
+                                       caution: caution, onPartial: onPartial) else { return nil }
+        return Confidence.cut(s, caution, mid: Confidence.isMid(text))
+    }
+
+    /// Wahrscheinlichkeiten beim Server abfragen. Nur zum Messen abschaltbar.
+    public private(set) var probabilities = true
+    public func setProbabilities(_ on: Bool) { probabilities = on }
+
+    /// Wie `complete`, aber ungekürzt und mit der Sicherheit je Wort. `caution` beendet hier nur
+    /// das schrittweise Rechnen früher, damit `onPartial` nichts Unsicheres bekommt.
+    /// `frame`: Kopfzeile direkt vor dem Text, siehe `Frame.header`.
+    public func scored(_ text: String, about: String, screen: String = "", memory: String = "", frame: String = "", prefer: [(word: String, bias: Double)] = [], maxWords: Int,
+                       caution: Caution = .off, onPartial: Partial? = nil) async throws -> Scored? {
         if !ready { start(); guard await checkHealth() else { throw URLError(.cannotConnectToHost) } }
         let plan = Completion.plan(text)
         guard let plan else { return nil }
-        let prompt = Completion.head(about: about, screen: screen, memory: memory) + plan.prompt
+        let prompt = Completion.head(about: about, screen: screen, memory: memory) + frame + plan.prompt
         let space = plan.forced.hasPrefix(" ")
         var biases: [[Double]] = [], words: [String] = []
         for p in prefer where p.bias > 0.05 {
@@ -105,54 +120,56 @@ public actor Llama {
             return words.contains { x in list.filter { $0 == x }.count > 1 }
         }
         guard let onPartial else {
-            let first = try await request(text, prompt, plan, biases, maxWords, sure)
-            if !biases.isEmpty, let f = first, repeats(f) { return try await request(text, prompt, plan, [], maxWords, sure) }
+            let first = try await request(text, prompt, plan, biases, maxWords)
+            if !biases.isEmpty, let f = first, repeats(f.text) { return try await request(text, prompt, plan, [], maxWords) }
             return first
         }
-        switch try await stream(text, prompt, plan, biases, maxWords, sure, reject: biases.isEmpty ? { _ in false } : repeats, onPartial) {
+        switch try await stream(text, prompt, plan, biases, maxWords, caution: caution,
+                                reject: biases.isEmpty ? { _ in false } : repeats, onPartial) {
         case .done(let s): return s
-        case .rejected: return try await request(text, prompt, plan, [], maxWords, sure)
+        case .rejected: return try await request(text, prompt, plan, [], maxWords)
         }
     }
 
     /// Bekommt den bisherigen Vorschlag aus ganzen Wörtern. false bricht die Berechnung ab.
     public typealias Partial = @MainActor @Sendable (String) async -> Bool
 
-    private enum Streamed { case done(String?), rejected }
+    private enum Streamed { case done(Scored?), rejected }
 
-    private func stream(_ text: String, _ prompt: String, _ plan: Completion.Plan, _ biases: [[Double]], _ maxWords: Int, _ sure: Double,
-                        reject: (String) -> Bool, _ onPartial: Partial) async throws -> Streamed {
-        var body = body(prompt, plan, biases, maxWords, sure)
+    private func stream(_ text: String, _ prompt: String, _ plan: Completion.Plan, _ biases: [[Double]], _ maxWords: Int,
+                        caution: Caution, reject: (String) -> Bool, _ onPartial: Partial) async throws -> Streamed {
+        var body = body(prompt, plan, biases, maxWords)
         body["stream"] = true
+        let bias = Self.biasMap(biases), mid = Confidence.isMid(text)
         do {
             lastUse = Date()
             let (bytes, resp) = try await session.bytes(for: urlRequest("completion", body))
             defer { bytes.task.cancel() } // Verbindung zu: der Server hört sofort auf
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return .done(nil) }
-            var out = "", cut = false, last = "", tokens: [Completion.Token] = []
+            var out = "", cut = false, last = ""
+            var toks: [TokenProb]? = [] // nil, sobald ein Stück ohne lesbare Angaben kommt
+            func rate(_ s: String) -> Scored {
+                Scored(text: s, sure: toks.flatMap { Confidence.wordProbs(output: out, forced: plan.forced, suggestion: s, tokens: $0, biases: bias) })
+            }
             for try await line in bytes.lines {
                 guard line.hasPrefix("data: "), let o = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any] else { continue }
-                out += o["content"] as? String ?? ""
-                tokens += Completion.tokens(o)
-                // Ab hier ist das Modell unsicher: den sicheren Teil nehmen und nicht weiterrechnen.
-                if let safe = Completion.confident(tokens, forced: plan.forced, sure: sure) {
-                    // Das Sichere ist schon das Ende: wie jeden Zwischenstand weitergeben.
-                    guard let p = Completion.finish(text: text, output: safe, forced: plan.forced, cut: false, maxWords: maxWords) else { return .done(nil) }
-                    if reject(p) { return .rejected }
-                    if p != last, !(await onPartial(p)) { return .done(nil) }
-                    return .done(p)
-                }
+                let piece = o["content"] as? String ?? ""
+                out += piece
                 if o["stop"] as? Bool == true { cut = o["stop_type"] as? String == "limit"; break }
+                if let t = Confidence.tokens(o["completion_probabilities"]) { toks?.append(contentsOf: t) } else if !piece.isEmpty { toks = nil }
                 guard let p = Completion.partial(text: text, output: out, forced: plan.forced, maxWords: maxWords), p != last else { continue }
+                let s = rate(p)
                 if reject(p) { return .rejected }
+                // Ab hier zu unsicher: Weiterrechnen würde nichts mehr zeigen.
+                if !caution.isOff, Confidence.cut(s, caution, mid: mid) != p { return .done(s) }
                 last = p
                 if !(await onPartial(p)) { return .done(nil) }
                 // Satzende oder volle Länge: der Rest der Rechnung würde verworfen.
-                if Completion.complete(p, maxWords: maxWords) { return .done(p) }
+                if Completion.complete(p, maxWords: maxWords) { return .done(s) }
             }
-            let s = Completion.finish(text: text, output: out, forced: plan.forced, cut: cut, maxWords: maxWords)
-            if let s, reject(s) { return .rejected }
-            return .done(s)
+            guard let s = Completion.finish(text: text, output: out, forced: plan.forced, cut: cut, maxWords: maxWords) else { return .done(nil) }
+            if reject(s) { return .rejected }
+            return .done(rate(s))
         } catch let e as URLError where e.code != .cancelled {
             ready = false
             throw e
@@ -160,36 +177,41 @@ public actor Llama {
     }
 
     /// Modell wecken und den Feldtext schon einlesen, ohne etwas zu erzeugen.
-    public func warm(_ text: String, about: String, screen: String = "", memory: String) async {
+    public func warm(_ text: String, about: String, screen: String = "", memory: String, frame: String = "") async {
         guard ready, let plan = Completion.plan(text) else { return }
-        let prompt = Completion.head(about: about, screen: screen, memory: memory) + plan.prompt
+        let prompt = Completion.head(about: about, screen: screen, memory: memory) + frame + plan.prompt
         lastUse = Date()
         _ = try? await post("completion", ["prompt": prompt, "n_predict": 0, "temperature": 0, "cache_prompt": true, "id_slot": 0])
     }
     public private(set) var lastUse = Date.distantPast
 
-    private func body(_ prompt: String, _ plan: Completion.Plan, _ biases: [[Double]], _ maxWords: Int, _ sure: Double) -> [String: Any] {
+    private func body(_ prompt: String, _ plan: Completion.Plan, _ biases: [[Double]], _ maxWords: Int) -> [String: Any] {
         var body: [String: Any] = ["prompt": prompt, "n_predict": maxWords * 2, "temperature": 0, "cache_prompt": true, "id_slot": 0,
                                    "stop": ["\n"], "grammar": plan.grammar]
-        if sure > 0 { body["n_probs"] = 1 } // Wahrscheinlichkeit jedes Bausteins, vor Grammatik und Bevorzugung
+        if probabilities { body["n_probs"] = Confidence.alternatives }
         if !biases.isEmpty { body["logit_bias"] = biases.map { [Int($0[0]), $0[1]] as [Any] } }
         return body
     }
 
-    private func request(_ text: String, _ prompt: String, _ plan: Completion.Plan, _ biases: [[Double]], _ maxWords: Int, _ sure: Double) async throws -> String? {
-        let body = body(prompt, plan, biases, maxWords, sure)
+    private func request(_ text: String, _ prompt: String, _ plan: Completion.Plan, _ biases: [[Double]], _ maxWords: Int) async throws -> Scored? {
+        let body = body(prompt, plan, biases, maxWords)
         do {
             lastUse = Date()
-            guard let o = try await post("completion", body), let out = o["content"] as? String else { return nil }
-            if let safe = Completion.confident(Completion.tokens(o), forced: plan.forced, sure: sure) {
-                return Completion.finish(text: text, output: safe, forced: plan.forced, cut: false, maxWords: maxWords)
+            guard let o = try await post("completion", body), let out = o["content"] as? String,
+                  let s = Completion.finish(text: text, output: out, forced: plan.forced,
+                                            cut: o["stop_type"] as? String == "limit", maxWords: maxWords) else { return nil }
+            let sure = Confidence.tokens(o["completion_probabilities"]).flatMap {
+                Confidence.wordProbs(output: out, forced: plan.forced, suggestion: s, tokens: $0, biases: Self.biasMap(biases))
             }
-            return Completion.finish(text: text, output: out, forced: plan.forced,
-                                     cut: o["stop_type"] as? String == "limit", maxWords: maxWords)
+            return Scored(text: s, sure: sure)
         } catch let e as URLError where e.code != .cancelled {
             ready = false // beim nächsten Mal neu verbinden oder starten
             throw e
         }
+    }
+
+    private static func biasMap(_ biases: [[Double]]) -> [Int: Double] {
+        Dictionary(biases.map { (Int($0[0]), $0[1]) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Ergänzung mitten im Satz, passend mit Leerzeichen. Eigener Platz im Server, damit nichts verdrängt wird.
@@ -246,48 +268,7 @@ public actor Llama {
 public enum Completion {
     public struct Plan { public var prompt: String; public var forced: String; public var grammar: String }
 
-    /// Ein Baustein der Ausgabe mit der Wahrscheinlichkeit, die ihm das Modell gab.
-    public struct Token: Equatable { public var bytes: [UInt8]; public var p: Double
-        public init(_ bytes: [UInt8], _ p: Double) { self.bytes = bytes; self.p = p } }
-
-    /// Mindestsicherheit für den ganzen Vorschlag. Darunter wird er gekürzt oder entfällt.
-    /// Gemessen an den Compare-Sätzen: 0,35 zeigt seltener etwas, das dann aber meist ganz stimmt.
-    public static let sure = 0.35
-
-    /// Bausteine aus einer Antwort von llama-server (mit `n_probs`).
-    public static func tokens(_ o: [String: Any]) -> [Token] {
-        (o["completion_probabilities"] as? [[String: Any]] ?? []).map { t in
-            let bytes = (t["bytes"] as? [Int]).map { $0.map { UInt8(truncatingIfNeeded: $0) } } ?? Array((t["token"] as? String ?? "").utf8)
-            let p = (t["prob"] as? Double) ?? (t["logprob"] as? Double).map(exp) ?? 1
-            return Token(bytes, p)
-        }
-    }
-
-    /// Ausgabe bis vor das erste Wort, bei dem die Sicherheit unter `sure` fällt. nil, wenn alles sicher ist.
-    /// Erzwungene Bausteine zählen nicht. Mitten im Wort wird das Wort immer zu Ende geführt, erst danach wird gezählt.
-    public static func confident(_ tokens: [Token], forced: String, sure: Double) -> String? {
-        guard sure > 0 else { return nil }
-        func space(_ b: UInt8) -> Bool { b == 0x20 || b == 0x09 }
-        let f = forced.utf8.count
-        var out: [UInt8] = [], c = 1.0, on = !(forced.last.map { !$0.isWhitespace } ?? false)
-        for t in tokens {
-            let starts = t.bytes.first.map(space) ?? false
-            if !on, out.count >= f, starts { on = true }
-            if on, out.count + t.bytes.count > f {
-                c *= t.p
-                if c < sure {
-                    // Unsicheres Satzzeichen: das Wort davor bleibt. Sonst zurück bis zum letzten Wortende.
-                    let mark = !t.bytes.isEmpty && t.bytes.allSatisfy { $0 < 0x80 && !space($0) && !($0 >= 0x30 && $0 <= 0x39) && !(($0 | 0x20) >= 0x61 && ($0 | 0x20) <= 0x7a) }
-                    let end = starts || mark ? out.count : (out.lastIndex(where: space) ?? 0)
-                    return String(decoding: out[..<max(0, end)], as: UTF8.self)
-                }
-            }
-            out += t.bytes
-        }
-        return nil
-    }
-
-    /// Kontext vor dem Feldtext. Was sich selten ändert, steht vorn, damit der Prompt-Zwischenspeicher hält.
+    /// Kontext vor Kopfzeile und Feldtext. Was sich selten ändert, steht vorn, damit der Prompt-Zwischenspeicher hält.
     public static func head(about: String, screen: String, memory: String) -> String {
         var out = ""
         if !about.isEmpty { out += String(about.prefix(600)) + "\n\n" }
